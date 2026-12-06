@@ -3,32 +3,51 @@ import type { Candle } from "../types/market";
 import type { ActiveIndicator } from "../types/chart";
 import { executePineScript, type PineCompilationResult } from "../features/pine/pineEngine";
 import { PINE_TEMPLATES } from "../features/pine/pineTemplates";
+import { savePineScript, type SavedPineScript } from "../services/pineScriptsApi";
+import type { UserRole } from "../services/authApi";
 import PineDiagnosticPanel from "./PineDiagnosticPanel";
 
 interface PineEditorProps {
   open: boolean;
+  userId: string;
+  userRole: UserRole;
+  savedScripts: SavedPineScript[];
   candles: Candle[];
   interval?: string;
   onClose: () => void;
   onAddIndicator: (indicator: ActiveIndicator) => void;
+  onScriptSaved: (script: SavedPineScript) => void;
 }
 
 const STORAGE_KEY_CODE = "cryptoChart_pineScript_code";
 const STORAGE_KEY_NAME = "cryptoChart_pineScript_name";
+const BLANK_PINE_CODE = `//@version=6
+indicator("My Script", overlay=true)
+
+plot(close, "Close", color=color.blue, linewidth=2)
+`;
 
 export default function PineEditor({
   open,
+  userId,
+  userRole,
+  savedScripts,
   candles,
   interval,
   onClose,
   onAddIndicator,
+  onScriptSaved,
 }: PineEditorProps) {
+  const codeStorageKey = `${STORAGE_KEY_CODE}_${userId}`;
+  const nameStorageKey = `${STORAGE_KEY_NAME}_${userId}`;
+
+  const [currentScriptId, setCurrentScriptId] = useState<string | null>(null);
   const [scriptName, setScriptName] = useState<string>(() => {
-    return localStorage.getItem(STORAGE_KEY_NAME) || "My Script";
+    return localStorage.getItem(nameStorageKey) || "My Script";
   });
 
   const [code, setCode] = useState<string>(() => {
-    const saved = localStorage.getItem(STORAGE_KEY_CODE);
+    const saved = localStorage.getItem(codeStorageKey);
     if (
       saved &&
       saved.includes("EMA Cloud + 1H BUY SELL Signal") &&
@@ -39,7 +58,7 @@ export default function PineEditor({
         "\n"
       );
     }
-    return saved || PINE_TEMPLATES[0].code;
+    return saved || BLANK_PINE_CODE;
   });
 
   const [isMaximized, setIsMaximized] = useState(false);
@@ -49,23 +68,25 @@ export default function PineEditor({
   const [cursorPos, setCursorPos] = useState({ line: 1, col: 1 });
   const [lastResult, setLastResult] = useState<PineCompilationResult | null>(null);
   const [savedNotification, setSavedNotification] = useState(false);
+  const [savingScript, setSavingScript] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const templatesRef = useRef<HTMLDivElement>(null);
 
-  // Save code to localStorage on change
+  // Save code to localStorage on change (scoped per user)
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_CODE, code);
-  }, [code]);
+    localStorage.setItem(codeStorageKey, code);
+  }, [code, codeStorageKey]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY_NAME, scriptName);
-  }, [scriptName]);
+    localStorage.setItem(nameStorageKey, scriptName);
+  }, [scriptName, nameStorageKey]);
 
   // Sync script when opened or externally requested
   useEffect(() => {
     function handleLoadScript(e: Event) {
-      const custom = e as CustomEvent<{ code: string; name: string }>;
+      const custom = e as CustomEvent<{ id?: string; code: string; name: string }>;
+      setCurrentScriptId(custom.detail?.id ?? null);
       if (custom.detail?.code) {
         setCode(custom.detail.code);
       }
@@ -172,14 +193,36 @@ export default function PineEditor({
     }
   }, [code, candles, interval, scriptName, onAddIndicator]);
 
-  const handleSave = () => {
-    localStorage.setItem(STORAGE_KEY_CODE, code);
-    localStorage.setItem(STORAGE_KEY_NAME, scriptName);
-    setSavedNotification(true);
-    setTimeout(() => setSavedNotification(false), 2000);
+  const handleSave = async () => {
+    localStorage.setItem(codeStorageKey, code);
+    localStorage.setItem(nameStorageKey, scriptName);
+    setSavingScript(true);
+    try {
+      const saved = await savePineScript({
+        id: currentScriptId || undefined,
+        name: scriptName.trim() || "My Script",
+        code,
+      });
+      setCurrentScriptId(saved.id);
+      onScriptSaved(saved);
+      setSavedNotification(true);
+      setTimeout(() => setSavedNotification(false), 2000);
+    } catch {
+      /* ignore or keep local draft */
+    } finally {
+      setSavingScript(false);
+    }
+  };
+
+  const handleSelectSavedScript = (script: SavedPineScript) => {
+    setCurrentScriptId(script.id);
+    setCode(script.code);
+    setScriptName(script.name);
+    setTemplatesDropdownOpen(false);
   };
 
   const handleSelectTemplate = (templateCode: string, name: string) => {
+    setCurrentScriptId(null);
     setCode(templateCode);
     setScriptName(name);
     setTemplatesDropdownOpen(false);
@@ -243,8 +286,31 @@ export default function PineEditor({
 
             {templatesDropdownOpen && (
               <div className="pine-dropdown-menu">
-                <div className="pine-dropdown-header">Pine Script™ v5 / v6 Templates</div>
-                {PINE_TEMPLATES.map((tmpl) => (
+                {savedScripts.length > 0 && (
+                  <>
+                    <div className="pine-dropdown-header">My Saved Scripts</div>
+                    {savedScripts.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        className="pine-dropdown-item"
+                        onClick={() => handleSelectSavedScript(s)}
+                      >
+                        <div className="pine-tmpl-name">{s.name}</div>
+                        <div className="pine-tmpl-desc">
+                          by {s.userId === userId ? "You" : s.creatorUsername}
+                        </div>
+                      </button>
+                    ))}
+                  </>
+                )}
+                <div className="pine-dropdown-header">
+                  {userRole === "SUPER_ADMIN" ? "Pine Script™ v5 / v6 Templates" : "New Script"}
+                </div>
+                {(userRole === "SUPER_ADMIN"
+                  ? PINE_TEMPLATES
+                  : PINE_TEMPLATES.filter((t) => t.id === "blank")
+                ).map((tmpl) => (
                   <button
                     key={tmpl.id}
                     type="button"
@@ -263,9 +329,10 @@ export default function PineEditor({
             type="button"
             className="pine-btn pine-btn-ghost"
             onClick={handleSave}
-            title="Save script locally"
+            disabled={savingScript}
+            title="Save script to your My scripts"
           >
-            {savedNotification ? "Saved ✓" : "Save"}
+            {savingScript ? "Saving..." : savedNotification ? "Saved ✓" : "Save"}
           </button>
         </div>
 

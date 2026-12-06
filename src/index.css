@@ -3526,12 +3526,12 @@ body {
 }
 
 .user-mgmt-modal {
-  width: 560px;
+  width: 640px;
   max-width: 94vw;
   max-height: 85vh;
   background: #ffffff;
   color: #131722;
-  border-radius: 8px;
+  border-radius: 10px;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
   overflow: hidden;
   display: flex;
@@ -3541,6 +3541,7 @@ body {
 .user-mgmt-body {
   padding: 18px 20px;
   overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -3579,22 +3580,31 @@ body {
 
 .user-mgmt-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr 130px auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 128px auto;
   gap: 8px;
+  align-items: center;
 }
 
 .user-mgmt-grid input,
 .user-mgmt-grid select {
-  padding: 7px 10px;
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
   border: 1px solid #d1d4dc;
   border-radius: 6px;
   font-size: 13px;
   background: #ffffff;
   color: #131722;
+  outline: none;
+}
+
+.user-mgmt-grid input:focus,
+.user-mgmt-grid select:focus {
+  border-color: #2962ff;
 }
 
 .user-mgmt-add-btn {
-  padding: 7px 14px;
+  padding: 8px 14px;
   border: none;
   border-radius: 6px;
   background: #2962ff;
@@ -3602,6 +3612,8 @@ body {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .user-mgmt-add-btn:disabled {
@@ -3629,7 +3641,8 @@ body {
   align-items: center;
   justify-content: space-between;
   padding: 10px 14px;
-  border-bottom: 1px solid #f0f3fa;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .user-mgmt-row:last-child {
@@ -3640,11 +3653,16 @@ body {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
+  flex: 1;
 }
 
 .user-mgmt-name {
   font-size: 13.5px;
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .user-role-badge {
@@ -3777,6 +3795,126 @@ body {
   .toolbar-change {
     display: none;
   }
+}
+
+/* ── Profile & User Password Management ────────────────────────── */
+.profile-modal {
+  max-width: 460px;
+}
+
+.profile-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.profile-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.profile-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #434651;
+}
+
+.profile-field input {
+  padding: 8px 10px;
+  border: 1px solid #d1d4dc;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #131722;
+  background: #ffffff;
+  outline: none;
+}
+
+.profile-field input:focus {
+  border-color: #2962ff;
+}
+
+.profile-field input.profile-input-fixed {
+  background: #f0f3fa;
+  color: #787b86;
+  cursor: not-allowed;
+}
+
+.profile-section-divider {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid #e0e3eb;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: #787b86;
+}
+
+.profile-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.profile-cancel-btn {
+  padding: 8px 14px;
+  border: 1px solid #d1d4dc;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #131722;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.user-mgmt-row-wrap {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid #f0f3fa;
+}
+
+.user-mgmt-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.user-mgmt-pw-btn {
+  padding: 5px 10px;
+  border: 1px solid #d1d4dc;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #131722;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.user-mgmt-pw-btn:hover {
+  background: #f0f3fa;
+}
+
+.user-mgmt-pw-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 10px;
+  background: #f8f9fd;
+}
+
+.user-mgmt-pw-row input {
+  flex: 1;
+  padding: 6px 10px;
+  border: 1px solid #d1d4dc;
+  border-radius: 6px;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.user-mgmt-pw-row input:focus {
+  border-color: #2962ff;
 }
 
 .watchlist-mobile-backdrop {
@@ -4011,6 +4149,10 @@ body {
     flex-shrink: 0;
     padding: 6px 8px !important;
     gap: 4px;
+  }
+
+  .user-mgmt-grid {
+    grid-template-columns: 1fr;
   }
 
   .login-card {

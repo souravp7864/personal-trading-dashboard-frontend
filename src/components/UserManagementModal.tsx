@@ -3,6 +3,7 @@ import {
   fetchUsers,
   createUser,
   deleteUser,
+  updateUserPassword,
   type AuthUser,
   type UserRole,
 } from "../services/authApi";
@@ -27,6 +28,9 @@ export default function UserManagementModal({
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<UserRole>("ADMIN");
   const [submitting, setSubmitting] = useState(false);
+  const [editingPwUserId, setEditingPwUserId] = useState<string | null>(null);
+  const [newUserPassword, setNewUserPassword] = useState("");
+  const [savingPw, setSavingPw] = useState(false);
 
   useEffect(() => {
     if (!open || currentUser.role !== "SUPER_ADMIN") return;
@@ -91,6 +95,26 @@ export default function UserManagementModal({
     }
   };
 
+  const handleSaveUserPassword = async (u: AuthUser) => {
+    setError(null);
+    setSuccessMsg(null);
+    if (!newUserPassword || newUserPassword.length < 6) {
+      setError("Password must be at least 6 characters.");
+      return;
+    }
+    setSavingPw(true);
+    try {
+      await updateUserPassword(u.id, newUserPassword);
+      setEditingPwUserId(null);
+      setNewUserPassword("");
+      setSuccessMsg(`Password updated for "${u.username}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update password.");
+    } finally {
+      setSavingPw(false);
+    }
+  };
+
   return (
     <div className="settings-overlay" onClick={onClose}>
       <div className="user-mgmt-modal" onClick={(e) => e.stopPropagation()}>
@@ -146,30 +170,75 @@ export default function UserManagementModal({
           ) : (
             <div className="user-mgmt-list">
               {users.map((u) => (
-                <div key={u.id} className="user-mgmt-row">
-                  <div className="user-mgmt-info">
-                    <span className="user-mgmt-name">{u.username}</span>
-                    <span
-                      className={`user-role-badge ${
-                        u.role === "SUPER_ADMIN" ? "super" : "admin"
-                      }`}
-                    >
-                      {u.role === "SUPER_ADMIN" ? "SUPER ADMIN" : "ADMIN"}
-                    </span>
+                <div key={u.id} className="user-mgmt-row-wrap">
+                  <div className="user-mgmt-row">
+                    <div className="user-mgmt-info">
+                      <span className="user-mgmt-name">
+                        {u.displayName ? `${u.displayName} (@${u.username})` : u.username}
+                      </span>
+                      <span
+                        className={`user-role-badge ${
+                          u.role === "SUPER_ADMIN" ? "super" : "admin"
+                        }`}
+                      >
+                        {u.role === "SUPER_ADMIN" ? "SUPER ADMIN" : "ADMIN"}
+                      </span>
+                    </div>
+                    <div className="user-mgmt-actions">
+                      <button
+                        type="button"
+                        className="user-mgmt-pw-btn"
+                        onClick={() => {
+                          setEditingPwUserId((prev) => (prev === u.id ? null : u.id));
+                          setNewUserPassword("");
+                          setError(null);
+                        }}
+                      >
+                        Change Password
+                      </button>
+                      <button
+                        type="button"
+                        className="user-mgmt-delete-btn"
+                        disabled={u.id === currentUser.id}
+                        title={
+                          u.id === currentUser.id
+                            ? "Cannot delete active user"
+                            : "Remove user"
+                        }
+                        onClick={() => handleDeleteUser(u)}
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    className="user-mgmt-delete-btn"
-                    disabled={u.id === currentUser.id}
-                    title={
-                      u.id === currentUser.id
-                        ? "Cannot delete active user"
-                        : "Remove user"
-                    }
-                    onClick={() => handleDeleteUser(u)}
-                  >
-                    Delete
-                  </button>
+                  {editingPwUserId === u.id && (
+                    <div className="user-mgmt-pw-row">
+                      <input
+                        type="password"
+                        placeholder={`New password for ${u.username} (min 6 chars)`}
+                        value={newUserPassword}
+                        onChange={(e) => setNewUserPassword(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="user-mgmt-add-btn"
+                        disabled={savingPw}
+                        onClick={() => handleSaveUserPassword(u)}
+                      >
+                        {savingPw ? "Saving..." : "Save"}
+                      </button>
+                      <button
+                        type="button"
+                        className="user-mgmt-pw-btn"
+                        onClick={() => {
+                          setEditingPwUserId(null);
+                          setNewUserPassword("");
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

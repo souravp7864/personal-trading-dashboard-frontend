@@ -1,28 +1,57 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import { BUILTIN_INDICATORS } from "../features/indicators/indicatorRegistry";
 import type { ActiveIndicator, IndicatorDefinition } from "../types/chart";
+import type { AuthUser } from "../services/authApi";
+import type { SavedPineScript } from "../services/pineScriptsApi";
 
 interface IndicatorModalProps {
   open: boolean;
+  currentUser: AuthUser;
+  savedScripts: SavedPineScript[];
   activeIndicators: ActiveIndicator[];
   onClose: () => void;
   onAddIndicator: (def: IndicatorDefinition) => void;
   onRemoveIndicator: (instanceId: string) => void;
   onEditIndicator?: (indicator: ActiveIndicator) => void;
+  onDeleteSavedScript?: (id: string) => void;
+  onEditSavedScript?: (script: SavedPineScript) => void;
 }
 
 export default function IndicatorModal({
   open,
+  currentUser,
+  savedScripts,
   activeIndicators,
   onClose,
   onAddIndicator,
   onRemoveIndicator,
   onEditIndicator,
+  onDeleteSavedScript,
+  onEditSavedScript,
 }: IndicatorModalProps) {
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("Technicals");
   const [filterPill, setFilterPill] = useState("Indicators");
+  const favStorageKey = `cryptoChart_favoriteIndicators_${currentUser.id}`;
+  const [favorites, setFavorites] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem(`cryptoChart_favoriteIndicators_${currentUser.id}`);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const toggleFavorite = (defId: string) => {
+    setFavorites((prev) => {
+      const next = prev.includes(defId)
+        ? prev.filter((id) => id !== defId)
+        : [...prev, defId];
+      localStorage.setItem(favStorageKey, JSON.stringify(next));
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (open) {
@@ -34,33 +63,64 @@ export default function IndicatorModal({
   const isIndicatorActive = (defId: string) =>
     activeIndicators.some((a) => a.defId === defId);
 
+  const savedIndicatorDefs = useMemo<IndicatorDefinition[]>(() => {
+    return savedScripts.map((s) => ({
+      id: s.id,
+      name: s.name,
+      shortName: s.name.slice(0, 14),
+      category: "overlay",
+      group: "User Scripts",
+      sidebarCategory: "My scripts",
+      pill: "Indicators",
+      author: s.userId === currentUser.id ? "You" : s.creatorUsername,
+      description:
+        s.userId === currentUser.id
+          ? "Your saved Pine Script"
+          : `Created by ${s.creatorUsername}`,
+      params: {},
+      colors: { line: "#2962ff" },
+      pineScript: s.code,
+    }));
+  }, [savedScripts, currentUser.id]);
+
   // Compute filtered indicators list based on search, sidebarCategory, and filterPill
   const filteredList = useMemo(() => {
     const query = search.trim().toLowerCase();
+    const allIndicators = [...savedIndicatorDefs, ...BUILTIN_INDICATORS];
 
+    let list: IndicatorDefinition[];
     // 1. If searching, search across all scripts
     if (query.length > 0) {
-      return BUILTIN_INDICATORS.filter(
+      list = allIndicators.filter(
         (ind) =>
           ind.name.toLowerCase().includes(query) ||
           ind.shortName.toLowerCase().includes(query) ||
           ind.group.toLowerCase().includes(query) ||
           (ind.author && ind.author.toLowerCase().includes(query))
       );
+    } else if (selectedCategory === "Favorites") {
+      list = allIndicators.filter((ind) => favorites.includes(ind.id));
+    } else {
+      // 2. Otherwise filter by selectedCategory
+      list = allIndicators.filter((ind) => {
+        if (ind.sidebarCategory !== selectedCategory) {
+          return false;
+        }
+        // For Technicals, also filter by selected pill
+        if (selectedCategory === "Technicals") {
+          return ind.pill === filterPill;
+        }
+        return true;
+      });
     }
 
-    // 2. Otherwise filter by selectedCategory
-    return BUILTIN_INDICATORS.filter((ind) => {
-      if (ind.sidebarCategory !== selectedCategory) {
-        return false;
-      }
-      // For Technicals, also filter by selected pill
-      if (selectedCategory === "Technicals") {
-        return ind.pill === filterPill;
-      }
-      return true;
+    // Sort favorited indicators to the top
+    return [...list].sort((a, b) => {
+      const aFav = favorites.includes(a.id) ? 1 : 0;
+      const bFav = favorites.includes(b.id) ? 1 : 0;
+      return bFav - aFav;
     });
-  }, [search, selectedCategory, filterPill]);
+  }, [search, selectedCategory, filterPill, savedIndicatorDefs, favorites]);
 
   if (!open) return null;
 
@@ -113,6 +173,18 @@ export default function IndicatorModal({
           {/* Left Category Sidebar */}
           <div className="indicator-modal-sidebar">
             <div className="sidebar-group-title">Personal</div>
+            <button
+              className={`sidebar-nav-item ${selectedCategory === "Favorites" ? "active" : ""}`}
+              onClick={() => {
+                setSelectedCategory("Favorites");
+                setSearch("");
+              }}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+              </svg>
+              <span>Favorites</span>
+            </button>
             <button
               className={`sidebar-nav-item ${selectedCategory === "My scripts" ? "active" : ""}`}
               onClick={() => {
@@ -237,6 +309,11 @@ export default function IndicatorModal({
             <div className="indicator-list-items">
               {filteredList.map((ind) => {
                 const active = isIndicatorActive(ind.id);
+                const isFav = favorites.includes(ind.id);
+                const savedScript =
+                  ind.sidebarCategory === "My scripts"
+                    ? savedScripts.find((s) => s.id === ind.id)
+                    : undefined;
                 return (
                   <div
                     key={ind.id}
@@ -252,7 +329,26 @@ export default function IndicatorModal({
                     }}
                   >
                     <div className="indicator-name-col">
-                      <span className="star-icon">☆</span>
+                      <button
+                        type="button"
+                        className="star-icon"
+                        title={isFav ? "Remove from Favorites" : "Add to Favorites"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleFavorite(ind.id);
+                        }}
+                        style={{
+                          background: "transparent",
+                          border: "none",
+                          cursor: "pointer",
+                          color: isFav ? "#f5b400" : undefined,
+                          padding: 0,
+                          fontSize: "15px",
+                          lineHeight: 1,
+                        }}
+                      >
+                        {isFav ? "★" : "☆"}
+                      </button>
                       <div className="ind-name-block">
                         <div className="ind-name-line">
                           <span className="ind-name">{ind.name}</span>
@@ -268,41 +364,87 @@ export default function IndicatorModal({
 
                     <div className="indicator-cat-col">
                       <span className="cat-badge">{ind.group}</span>
-                      {active ? (
-                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                          <span className="applied-check" title="Applied to chart">
-                            ✓ Added
-                          </span>
-                          {onEditIndicator && (
-                            <button
-                              type="button"
-                              className="ind-modal-edit-btn"
-                              title="Edit indicator settings"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const existing = activeIndicators.find((a) => a.defId === ind.id);
-                                if (existing) onEditIndicator(existing);
-                              }}
-                              style={{
-                                background: "rgba(41, 98, 255, 0.15)",
-                                border: "1px solid rgba(41, 98, 255, 0.4)",
-                                color: "#2962ff",
-                                borderRadius: "4px",
-                                cursor: "pointer",
-                                padding: "2px 6px",
-                                display: "flex",
-                                alignItems: "center",
-                                gap: "3px",
-                                fontSize: "11px",
-                              }}
-                            >
-                              ⚙️ Edit
-                            </button>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="apply-hint">Click to apply</span>
-                      )}
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                        {savedScript && onEditSavedScript && (
+                          <button
+                            type="button"
+                            className="ind-modal-edit-btn"
+                            title="Edit Pine Script in Pine Editor"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onEditSavedScript(savedScript);
+                            }}
+                            style={{
+                              background: "rgba(41, 98, 255, 0.14)",
+                              border: "1px solid rgba(41, 98, 255, 0.35)",
+                              color: "#5b8def",
+                              borderRadius: "4px",
+                              cursor: "pointer",
+                              padding: "2px 7px",
+                              fontSize: "11px",
+                            }}
+                          >
+                            Edit
+                          </button>
+                        )}
+                        {savedScript && onDeleteSavedScript && (
+                          <button
+                            type="button"
+                            className="ind-modal-edit-btn"
+                            title="Delete saved script"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteSavedScript(savedScript.id);
+                            }}
+                            style={{
+                              background: "rgba(239, 83, 80, 0.12)",
+                              border: "1px solid rgba(239, 83, 80, 0.35)",
+                              color: "#ef5350",
+                              borderRadius: "4px",
+                              cursor: "pointer",
+                              padding: "2px 7px",
+                              fontSize: "11px",
+                            }}
+                          >
+                            Delete
+                          </button>
+                        )}
+                        {active ? (
+                          <>
+                            <span className="applied-check" title="Applied to chart">
+                              ✓ Added
+                            </span>
+                            {onEditIndicator && (
+                              <button
+                                type="button"
+                                className="ind-modal-edit-btn"
+                                title="Edit indicator settings"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const existing = activeIndicators.find((a) => a.defId === ind.id);
+                                  if (existing) onEditIndicator(existing);
+                                }}
+                                style={{
+                                  background: "rgba(41, 98, 255, 0.15)",
+                                  border: "1px solid rgba(41, 98, 255, 0.4)",
+                                  color: "#2962ff",
+                                  borderRadius: "4px",
+                                  cursor: "pointer",
+                                  padding: "2px 6px",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: "3px",
+                                  fontSize: "11px",
+                                }}
+                              >
+                                ⚙️ Settings
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <span className="apply-hint">Click to apply</span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );

@@ -17,6 +17,7 @@ interface TopToolbarProps {
   layoutId: string;
   syncOptions: LayoutSyncOptions;
   currentUser: AuthUser;
+  onOpenProfile: () => void;
   onOpenUsers?: () => void;
   onLogout: () => void;
   onSelectLayout: (layoutId: string) => void;
@@ -41,6 +42,7 @@ export default function TopToolbar({
   layoutId,
   syncOptions,
   currentUser,
+  onOpenProfile,
   onOpenUsers,
   onLogout,
   onSelectLayout,
@@ -220,9 +222,11 @@ export default function TopToolbar({
             type="button"
             className={`toolbar-user-pill ${userMenuOpen ? "active" : ""}`}
             onClick={() => setUserMenuOpen((v) => !v)}
-            title={`Account: ${currentUser.username} (${currentUser.role})`}
+            title={`Account: ${currentUser.displayName || currentUser.username} (${currentUser.role})`}
           >
-            <span className="toolbar-user-name">{currentUser.username}</span>
+            <span className="toolbar-user-name">
+              {currentUser.displayName || currentUser.username}
+            </span>
             <span
               className={`toolbar-role-tag ${
                 currentUser.role === "SUPER_ADMIN" ? "super" : "admin"
@@ -238,11 +242,23 @@ export default function TopToolbar({
           {userMenuOpen && (
             <div className="toolbar-user-dropdown">
               <div className="toolbar-user-dropdown-header">
-                <div className="toolbar-user-dropdown-name">{currentUser.username}</div>
+                <div className="toolbar-user-dropdown-name">
+                  {currentUser.displayName || currentUser.username}
+                </div>
                 <div className="toolbar-user-dropdown-role">
-                  {currentUser.role === "SUPER_ADMIN" ? "SUPER ADMIN" : "ADMIN"}
+                  @{currentUser.username} • {currentUser.role === "SUPER_ADMIN" ? "SUPER ADMIN" : "ADMIN"}
                 </div>
               </div>
+              <button
+                type="button"
+                className="toolbar-user-dropdown-item"
+                onClick={() => {
+                  setUserMenuOpen(false);
+                  onOpenProfile();
+                }}
+              >
+                Profile
+              </button>
               {currentUser.role === "SUPER_ADMIN" && onOpenUsers && (
                 <button
                   type="button"

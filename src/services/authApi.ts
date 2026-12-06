@@ -7,6 +7,7 @@ export type UserRole = "SUPER_ADMIN" | "ADMIN";
 export interface AuthUser {
   id: string;
   username: string;
+  displayName?: string;
   role: UserRole;
   createdAt?: string;
 }
@@ -95,6 +96,31 @@ export async function createUser(payload: {
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || "Failed to create user.");
   return data.user;
+}
+
+export async function updateProfile(payload: {
+  displayName?: string;
+  currentPassword?: string;
+  newPassword?: string;
+}): Promise<AuthUser> {
+  const res = await authFetch(`${API_BASE}/api/auth/profile`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Failed to update profile.");
+  return data.user;
+}
+
+export async function updateUserPassword(userId: string, password: string): Promise<void> {
+  const res = await authFetch(`${API_BASE}/api/users/${encodeURIComponent(userId)}/password`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || "Failed to update user password.");
 }
 
 export async function deleteUser(userId: string): Promise<void> {

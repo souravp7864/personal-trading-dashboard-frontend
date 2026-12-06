@@ -457,48 +457,6 @@ alertcondition(sellCondition, title="SELL Alert", message="SELL Signal on {{tick
   },
 
   // ───────────────────────────────────────────────────────────────────
-  // PERSONAL -> MY SCRIPTS
-  // ───────────────────────────────────────────────────────────────────
-  {
-    id: "my_script_cloud",
-    name: "Custom 20/50 Trend Ribbon",
-    shortName: "Trend Ribbon",
-    category: "overlay",
-    group: "User Scripts",
-    sidebarCategory: "My scripts",
-    pill: "Indicators",
-    author: "User",
-    description: "Dual EMA dynamic trend ribbon highlighting trend acceleration and exhaustion zones.",
-    params: { fast: 20, slow: 50 },
-    colors: { line: "#2962ff" },
-  },
-  {
-    id: "my_script_rsi",
-    name: "Custom Multi-Timeframe RSI Filter",
-    shortName: "MTF RSI",
-    category: "oscillator",
-    group: "User Scripts",
-    sidebarCategory: "My scripts",
-    pill: "Indicators",
-    author: "User",
-    description: "Custom user script calculating RSI combined with volume momentum confirmation.",
-    params: { period: 14 },
-    colors: { line: "#b388ff" },
-  },
-  {
-    id: "my_script_supertrend",
-    name: "Custom SuperTrend Volatility Filter",
-    shortName: "SuperTrend Custom",
-    category: "overlay",
-    group: "User Scripts",
-    sidebarCategory: "My scripts",
-    pill: "Strategies",
-    author: "User",
-    description: "My custom trailing ATR stop algorithm built in the custom script workspace.",
-    params: { period: 10, mult: 3 },
-    colors: { line: "#26a69a" },
-  },
-
   // ───────────────────────────────────────────────────────────────────
   // PERSONAL -> PURCHASED
   // ───────────────────────────────────────────────────────────────────

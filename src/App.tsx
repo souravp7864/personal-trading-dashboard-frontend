@@ -21,11 +21,17 @@ import IndicatorSettingsModal from "./components/IndicatorSettingsModal";
 import TelegramSettingsModal from "./components/TelegramSettingsModal";
 import LoginPage from "./components/LoginPage";
 import UserManagementModal from "./components/UserManagementModal";
+import ProfileModal from "./components/ProfileModal";
 import {
   fetchCurrentUser,
   clearAuthToken,
   type AuthUser,
 } from "./services/authApi";
+import {
+  fetchPineScripts,
+  deletePineScript,
+  type SavedPineScript,
+} from "./services/pineScriptsApi";
 import { useSignalNotificationMonitor } from "./features/telegram/useSignalNotificationMonitor";
 import {
   type ChartSettings,
@@ -76,6 +82,7 @@ export default function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [usersModalOpen, setUsersModalOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -124,8 +131,13 @@ export default function App() {
 
   return (
     <AuthenticatedDashboard
+      key={authUser.id}
       currentUser={authUser}
       usersModalOpen={usersModalOpen}
+      profileModalOpen={profileModalOpen}
+      onOpenProfile={() => setProfileModalOpen(true)}
+      onCloseProfile={() => setProfileModalOpen(false)}
+      onUserUpdated={(updated) => setAuthUser(updated)}
       onOpenUsers={() => setUsersModalOpen(true)}
       onCloseUsers={() => setUsersModalOpen(false)}
       onLogout={handleLogout}
@@ -136,21 +148,42 @@ export default function App() {
 function AuthenticatedDashboard({
   currentUser,
   usersModalOpen,
+  profileModalOpen,
+  onOpenProfile,
+  onCloseProfile,
+  onUserUpdated,
   onOpenUsers,
   onCloseUsers,
   onLogout,
 }: {
   currentUser: AuthUser;
   usersModalOpen: boolean;
+  profileModalOpen: boolean;
+  onOpenProfile: () => void;
+  onCloseProfile: () => void;
+  onUserUpdated: (user: AuthUser) => void;
   onOpenUsers: () => void;
   onCloseUsers: () => void;
   onLogout: () => void;
 }) {
+  const uid = currentUser.id;
+  const watchlistKey = `${WATCHLIST_KEY}_${uid}`;
+  const chartTypeKey = `${CHART_TYPE_KEY}_${uid}`;
+  const indicatorsKey = `${INDICATORS_KEY}_${uid}`;
+  const settingsKey = `${SETTINGS_KEY}_${uid}`;
+  const layoutIdKey = `${LAYOUT_ID_KEY}_${uid}`;
+  const layoutSyncKey = `${LAYOUT_SYNC_KEY}_${uid}`;
+  const panesKey = `${PANES_KEY}_${uid}`;
+  const drawingsKey = useCallback(
+    (sym: string) => `cryptoChart_drawings_${uid}_${sym}`,
+    [uid]
+  );
+
   const [layoutId, setLayoutId] = useState<string>(() =>
-    loadStored<string>(LAYOUT_ID_KEY, "1")
+    loadStored<string>(layoutIdKey, "1")
   );
   const [syncOptions, setSyncOptions] = useState<LayoutSyncOptions>(() => {
-    const stored = loadStored<Partial<LayoutSyncOptions>>(LAYOUT_SYNC_KEY, {});
+    const stored = loadStored<Partial<LayoutSyncOptions>>(layoutSyncKey, {});
     if (stored.indicators === undefined && stored.chartType === undefined) {
       return { ...DEFAULT_LAYOUT_SYNC, ...stored, crosshair: false };
     }
@@ -158,8 +191,8 @@ function AuthenticatedDashboard({
   });
 
   const [panes, setPanes] = useState<ChartPaneConfig[]>(() => {
-    const preset = getLayoutPreset(loadStored<string>(LAYOUT_ID_KEY, "1"));
-    const savedPanes = loadStored<ChartPaneConfig[] | null>(PANES_KEY, null);
+    const preset = getLayoutPreset(loadStored<string>(layoutIdKey, "1"));
+    const savedPanes = loadStored<ChartPaneConfig[] | null>(panesKey, null);
     if (savedPanes && savedPanes.length > 0) {
       const hydrated = savedPanes.map((p) => ({
         ...p,
@@ -183,9 +216,9 @@ function AuthenticatedDashboard({
         id: "pane_0",
         symbol: "BTCUSDT",
         interval: "1h",
-        chartType: loadStored<ChartType>(CHART_TYPE_KEY, "candles"),
+        chartType: loadStored<ChartType>(chartTypeKey, "candles"),
         activeIndicators: loadStored<ActiveIndicator[]>(
-          INDICATORS_KEY,
+          indicatorsKey,
           DEFAULT_INDICATORS
         ).map(hydrateIndicatorScript),
       },
@@ -219,7 +252,7 @@ function AuthenticatedDashboard({
   const [drawingsBySymbol, setDrawingsBySymbol] = useState<Record<string, ChartDrawing[]>>(
     () => ({
       [panes[0]?.symbol || "BTCUSDT"]: loadStored<ChartDrawing[]>(
-        `cryptoChart_drawings_${panes[0]?.symbol || "BTCUSDT"}`,
+        `cryptoChart_drawings_${uid}_${panes[0]?.symbol || "BTCUSDT"}`,
         []
       ),
     })
@@ -227,8 +260,8 @@ function AuthenticatedDashboard({
   const drawings = useMemo(
     () =>
       drawingsBySymbol[symbol] ??
-      loadStored<ChartDrawing[]>(`cryptoChart_drawings_${symbol}`, []),
-    [drawingsBySymbol, symbol]
+      loadStored<ChartDrawing[]>(drawingsKey(symbol), []),
+    [drawingsBySymbol, symbol, drawingsKey]
   );
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -240,13 +273,13 @@ function AuthenticatedDashboard({
   const [candles, setCandles] = useState<Candle[]>([]);
 
   const [watchlist, setWatchlist] = useState<string[]>(() =>
-    loadStored<string[]>(WATCHLIST_KEY, DEFAULT_WATCHLIST)
+    loadStored<string[]>(watchlistKey, DEFAULT_WATCHLIST)
   );
   const [settings, setSettings] = useState<ChartSettings>(() => {
     const fallback = loadDefaultSettingsTemplate();
     return {
       ...DEFAULT_SETTINGS,
-      ...loadStored<Partial<ChartSettings>>(SETTINGS_KEY, fallback),
+      ...loadStored<Partial<ChartSettings>>(settingsKey, fallback),
     };
   });
 
@@ -260,22 +293,53 @@ function AuthenticatedDashboard({
     browserNotificationsEnabled: settings.alertPopupEnabled,
   });
   const [ticker, setTicker] = useState<Ticker24h | null>(null);
+  const [savedScripts, setSavedScripts] = useState<SavedPineScript[]>([]);
   const [showWatchlist, setShowWatchlist] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth > 768 : true
   );
 
-  // ── Persist states ───────────────────────────────────────────────
   useEffect(() => {
-    localStorage.setItem(WATCHLIST_KEY, JSON.stringify(watchlist));
-  }, [watchlist]);
+    let cancelled = false;
+    fetchPineScripts()
+      .then((list) => {
+        if (!cancelled) setSavedScripts(list);
+      })
+      .catch(() => {
+        if (!cancelled) setSavedScripts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser.id]);
+
+  const handleScriptSaved = useCallback((saved: SavedPineScript) => {
+    setSavedScripts((prev) => {
+      const rest = prev.filter((s) => s.id !== saved.id);
+      return [saved, ...rest];
+    });
+  }, []);
+
+  const handleDeleteSavedScript = useCallback(async (id: string) => {
+    try {
+      await deletePineScript(id);
+      setSavedScripts((prev) => prev.filter((s) => s.id !== id));
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  // ── Persist states (scoped per user) ─────────────────────────────
+  useEffect(() => {
+    localStorage.setItem(watchlistKey, JSON.stringify(watchlist));
+  }, [watchlist, watchlistKey]);
 
   useEffect(() => {
-    localStorage.setItem(LAYOUT_ID_KEY, JSON.stringify(layoutId));
-  }, [layoutId]);
+    localStorage.setItem(layoutIdKey, JSON.stringify(layoutId));
+  }, [layoutId, layoutIdKey]);
 
   useEffect(() => {
-    localStorage.setItem(LAYOUT_SYNC_KEY, JSON.stringify(syncOptions));
-  }, [syncOptions]);
+    localStorage.setItem(layoutSyncKey, JSON.stringify(syncOptions));
+  }, [syncOptions, layoutSyncKey]);
 
   useEffect(() => {
     try {
@@ -283,24 +347,24 @@ function AuthenticatedDashboard({
         ...p,
         activeIndicators: stripComputedIndicatorData(p.activeIndicators),
       }));
-      localStorage.setItem(PANES_KEY, JSON.stringify(compactPanes));
-      localStorage.setItem(CHART_TYPE_KEY, JSON.stringify(activePane.chartType));
+      localStorage.setItem(panesKey, JSON.stringify(compactPanes));
+      localStorage.setItem(chartTypeKey, JSON.stringify(activePane.chartType));
       localStorage.setItem(
-        INDICATORS_KEY,
+        indicatorsKey,
         JSON.stringify(stripComputedIndicatorData(activePane.activeIndicators))
       );
     } catch {
       /* ignore storage quota errors */
     }
-  }, [panes, activePane]);
+  }, [panes, activePane, panesKey, chartTypeKey, indicatorsKey]);
 
   useEffect(() => {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  }, [settings]);
+    localStorage.setItem(settingsKey, JSON.stringify(settings));
+  }, [settings, settingsKey]);
 
   useEffect(() => {
-    localStorage.setItem(`cryptoChart_drawings_${symbol}`, JSON.stringify(drawings));
-  }, [drawings, symbol]);
+    localStorage.setItem(drawingsKey(symbol), JSON.stringify(drawings));
+  }, [drawings, symbol, drawingsKey]);
 
   // ── Fetch 24-hour ticker for active symbol ───────────────────────
   useEffect(() => {
@@ -484,7 +548,7 @@ function AuthenticatedDashboard({
           ? prev
           : {
               ...prev,
-              [sym]: loadStored<ChartDrawing[]>(`cryptoChart_drawings_${sym}`, []),
+              [sym]: loadStored<ChartDrawing[]>(drawingsKey(sym), []),
             }
       );
       setPanes((prevPanes) =>
@@ -504,7 +568,7 @@ function AuthenticatedDashboard({
         })
       );
     },
-    [symbol, syncOptions.symbol, activePane.id]
+    [symbol, syncOptions.symbol, activePane.id, drawingsKey]
   );
 
   const handleRemoveFromWatchlist = useCallback((sym: string) => {
@@ -628,16 +692,19 @@ function AuthenticatedDashboard({
     );
   }, [setActiveIndicators]);
 
-  const handleOpenInPineEditor = useCallback((code: string, name: string) => {
-    localStorage.setItem("cryptoChart_pineScript_code", code);
-    localStorage.setItem("cryptoChart_pineScript_name", name);
-    window.dispatchEvent(
-      new CustomEvent("cryptoChart_load_pine_script", {
-        detail: { code, name },
-      })
-    );
-    setPineEditorOpen(true);
-  }, []);
+  const handleOpenInPineEditor = useCallback(
+    (code: string, name: string, id?: string) => {
+      localStorage.setItem(`cryptoChart_pineScript_code_${currentUser.id}`, code);
+      localStorage.setItem(`cryptoChart_pineScript_name_${currentUser.id}`, name);
+      window.dispatchEvent(
+        new CustomEvent("cryptoChart_load_pine_script", {
+          detail: { id, code, name },
+        })
+      );
+      setPineEditorOpen(true);
+    },
+    [currentUser.id]
+  );
 
   const handleRemoveIndicator = useCallback((instanceId: string) => {
     setActiveIndicators((prev) => prev.filter((i) => i.instanceId !== instanceId));
@@ -666,11 +733,11 @@ function AuthenticatedDashboard({
       const sym = targetSymbol ?? symbol;
       setDrawingsBySymbol((prev) => {
         const existing =
-          prev[sym] ?? loadStored<ChartDrawing[]>(`cryptoChart_drawings_${sym}`, []);
+          prev[sym] ?? loadStored<ChartDrawing[]>(drawingsKey(sym), []);
         return { ...prev, [sym]: [...existing, newDrawing] };
       });
     },
-    [symbol]
+    [symbol, drawingsKey]
   );
 
   const handleClearDrawings = useCallback(() => {
@@ -696,6 +763,7 @@ function AuthenticatedDashboard({
         layoutId={layoutId}
         syncOptions={syncOptions}
         currentUser={currentUser}
+        onOpenProfile={onOpenProfile}
         onOpenUsers={currentUser.role === "SUPER_ADMIN" ? onOpenUsers : undefined}
         onLogout={onLogout}
         onSelectLayout={handleSelectLayout}
@@ -736,7 +804,7 @@ function AuthenticatedDashboard({
             };
             const paneDrawings =
               drawingsBySymbol[pane.symbol] ??
-              loadStored<ChartDrawing[]>(`cryptoChart_drawings_${pane.symbol}`, []);
+              loadStored<ChartDrawing[]>(drawingsKey(pane.symbol), []);
 
             return (
               <div
@@ -824,11 +892,16 @@ function AuthenticatedDashboard({
 
         {/* Pine Editor Panel */}
         <PineEditor
+          key={currentUser.id}
           open={pineEditorOpen}
+          userId={currentUser.id}
+          userRole={currentUser.role}
+          savedScripts={savedScripts}
           candles={candles}
           interval={interval}
           onClose={() => setPineEditorOpen(false)}
           onAddIndicator={handleAddCustomPineIndicator}
+          onScriptSaved={handleScriptSaved}
         />
       </div>
 
@@ -857,10 +930,17 @@ function AuthenticatedDashboard({
 
       <IndicatorModal
         open={indicatorModalOpen}
+        currentUser={currentUser}
+        savedScripts={savedScripts}
         activeIndicators={activeIndicators}
         onClose={() => setIndicatorModalOpen(false)}
         onAddIndicator={handleAddIndicator}
         onRemoveIndicator={handleRemoveIndicator}
+        onDeleteSavedScript={handleDeleteSavedScript}
+        onEditSavedScript={(script) => {
+          setIndicatorModalOpen(false);
+          handleOpenInPineEditor(script.code, script.name, script.id);
+        }}
         onEditIndicator={(ind) => {
           setIndicatorModalOpen(false);
           setEditingIndicator(ind);
@@ -889,6 +969,13 @@ function AuthenticatedDashboard({
       <TelegramSettingsModal
         open={telegramModalOpen}
         onClose={() => setTelegramModalOpen(false)}
+      />
+
+      <ProfileModal
+        open={profileModalOpen}
+        currentUser={currentUser}
+        onClose={onCloseProfile}
+        onUserUpdated={onUserUpdated}
       />
 
       {currentUser.role === "SUPER_ADMIN" && (
