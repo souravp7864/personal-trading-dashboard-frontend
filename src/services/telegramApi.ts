@@ -4,9 +4,8 @@
  * Never handles or stores unmasked bot tokens on the client side.
  */
 
+import { API_BASE } from "./apiConfig";
 import { authFetch } from "./authApi";
-
-const API_BASE = "http://localhost:3000";
 
 export interface SanitizedTelegramConfig {
   botName?: string;

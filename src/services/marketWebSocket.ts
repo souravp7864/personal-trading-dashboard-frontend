@@ -1,4 +1,5 @@
 import type { Candle } from "../types/market";
+import { WS_BASE } from "./apiConfig";
 import { getAuthToken } from "./authApi";
 
 /**
@@ -12,7 +13,7 @@ export function createMarketSocket(
 ): { close: () => void } {
   const token = encodeURIComponent(getAuthToken());
   const ws = new WebSocket(
-    `ws://localhost:3000/?symbol=${symbol}&interval=${interval}&token=${token}`,
+    `${WS_BASE}/?symbol=${symbol}&interval=${interval}&token=${token}`,
   );
 
   ws.onmessage = (event) => {

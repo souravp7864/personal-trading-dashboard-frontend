@@ -1,4 +1,5 @@
-const API_BASE = "http://localhost:3000";
+import { API_BASE } from "./apiConfig";
+
 const AUTH_TOKEN_KEY = "cryptoChart_authToken";
 
 export type UserRole = "SUPER_ADMIN" | "ADMIN";
