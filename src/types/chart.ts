@@ -140,6 +140,12 @@ export interface PineDiagnosticInfo {
   conditions: PineDiagnosticCondition[];
 }
 
+export interface MarkerStyleConfig {
+  visible: boolean;
+  location: string;
+  shape: string;
+}
+
 export interface ActiveIndicator {
   instanceId: string;
   defId: string;
@@ -158,6 +164,8 @@ export interface ActiveIndicator {
   customAlerts?: PineAlertCondition[];
   inputDefs?: PineInputDefinition[];
   inputOverrides?: Record<string, number | boolean | string>;
+  markerStyles?: Record<string, MarkerStyleConfig>;
+  showPaneLabels?: boolean;
   precision?: string;
   visibilityRules?: IndicatorVisibilityRules;
   diagnostics?: PineDiagnosticInfo;

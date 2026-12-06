@@ -128,6 +128,7 @@ export default function MainChart({
 
   const allCandlesRef = useRef<Candle[]>([]);
   const chartTypeRef = useRef<ChartType>(chartType);
+  const activeToolRef = useRef<DrawingType>(activeTool);
   const settingsRef = useRef<ChartSettings | undefined>(settings);
   const onCandlesUpdateRef = useRef(onCandlesUpdate);
   const onSyncCrosshairRef = useRef(onSyncCrosshair);
@@ -137,6 +138,8 @@ export default function MainChart({
   const isApplyingSyncTimeRef = useRef(false);
   const isVolMAShownRef = useRef(false);
   const volMAPeriodRef = useRef(20);
+  const volUpColorRef = useRef("rgba(38, 166, 154, 0.45)");
+  const volDownColorRef = useRef("rgba(239, 83, 80, 0.45)");
   const lastOhlcRef = useRef<OHLCValues | null>(null);
   const pendingOhlcRef = useRef<OHLCValues | null>(null);
   const ohlcRafRef = useRef<number | null>(null);
@@ -205,6 +208,10 @@ export default function MainChart({
   }, [chartType]);
 
   useEffect(() => {
+    activeToolRef.current = activeTool;
+  }, [activeTool]);
+
+  useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
 
@@ -249,11 +256,15 @@ export default function MainChart({
   );
   const volMAPeriod = Number(volumeIndicator?.params?.maPeriod) || 20;
   const volMAColor = volumeIndicator?.colors?.ma || "#2962ff";
+  const volUpColor = volumeIndicator?.colors?.up || "rgba(38, 166, 154, 0.45)";
+  const volDownColor = volumeIndicator?.colors?.down || "rgba(239, 83, 80, 0.45)";
 
   useEffect(() => {
     isVolMAShownRef.current = isVolMAShown;
     volMAPeriodRef.current = volMAPeriod;
-  }, [isVolMAShown, volMAPeriod]);
+    volUpColorRef.current = volUpColor;
+    volDownColorRef.current = volDownColor;
+  }, [isVolMAShown, volMAPeriod, volUpColor, volDownColor]);
 
   const allCustomPlots = useMemo(() => {
     return activeIndicators.flatMap((ind) =>
@@ -275,6 +286,17 @@ export default function MainChart({
         ? []
         : ind.visible && ind.customBgColors
         ? ind.customBgColors
+        : []
+    );
+  }, [activeIndicators]);
+
+  const allSignalMarkers = useMemo(() => {
+    return activeIndicators.flatMap((ind) =>
+      ind.visible && ind.customMarkers
+        ? ind.customMarkers.filter((m) => {
+            const upper = (m.text || "").toUpperCase();
+            return upper.includes("BUY") || upper.includes("SELL");
+          })
         : []
     );
   }, [activeIndicators]);
@@ -340,6 +362,24 @@ export default function MainChart({
         },
       },
       crosshair: { mode: curSettings?.showCrosshair === false ? 2 : 0 },
+      handleScroll: {
+        mouseWheel: false,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: true,
+      },
+      handleScale: {
+        mouseWheel: true,
+        pinch: true,
+        axisPressedMouseMove: {
+          time: true,
+          price: true,
+        },
+        axisDoubleClickReset: {
+          time: true,
+          price: true,
+        },
+      },
       localization: {
         timeFormatter: createChartTimeFormatter(curSettings?.timezone),
       },
@@ -461,9 +501,92 @@ export default function MainChart({
     });
     ro.observe(container);
 
+    // Vertical mouse drag panning (like TradingView) alongside horizontal pan
+    let vertDragStartY: number | null = null;
+    let vertDragStartRange: { from: number; to: number } | null = null;
+    let vertDragChartHeight = 1;
+
+    const handleVertPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0 || activeToolRef.current !== "cursor") return;
+      const rect = container.getBoundingClientRect();
+      // Ignore right price axis and bottom time axis so native axis scaling/double-click stays intact
+      if (e.clientX > rect.right - 70 || e.clientY > rect.bottom - 30) return;
+
+      const rightScale = chart.priceScale("right");
+      const visibleRange = rightScale.getVisibleRange();
+      if (!visibleRange || !Number.isFinite(visibleRange.from) || !Number.isFinite(visibleRange.to)) {
+        return;
+      }
+      vertDragStartY = e.clientY;
+      vertDragStartRange = { from: visibleRange.from, to: visibleRange.to };
+      vertDragChartHeight = Math.max(rect.height - 30, 1);
+    };
+
+    const handleVertPointerMove = (e: PointerEvent) => {
+      if (vertDragStartY === null || !vertDragStartRange) return;
+      const deltaY = e.clientY - vertDragStartY;
+      if (Math.abs(deltaY) < 2) return;
+
+      const span = vertDragStartRange.to - vertDragStartRange.from;
+      const deltaPrice = (deltaY / vertDragChartHeight) * span;
+      const rightScale = chart.priceScale("right");
+      rightScale.setAutoScale(false);
+      rightScale.setVisibleRange({
+        from: vertDragStartRange.from + deltaPrice,
+        to: vertDragStartRange.to + deltaPrice,
+      });
+      container.dispatchEvent(new Event("chartPriceScaleChange"));
+    };
+
+    const handleVertPointerUp = () => {
+      vertDragStartY = null;
+      vertDragStartRange = null;
+    };
+
+    const handlePriceAxisWheel = (e: WheelEvent) => {
+      const rect = container.getBoundingClientRect();
+      // Only intercept wheel events over the right price scale (excluding bottom time axis)
+      if (e.clientX <= rect.right - 70 || e.clientY > rect.bottom - 30) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const rightScale = chart.priceScale("right");
+      const visibleRange = rightScale.getVisibleRange();
+      if (!visibleRange || !Number.isFinite(visibleRange.from) || !Number.isFinite(visibleRange.to)) {
+        return;
+      }
+
+      const center = (visibleRange.from + visibleRange.to) / 2;
+      const halfSpan = (visibleRange.to - visibleRange.from) / 2;
+      if (halfSpan <= 0) return;
+
+      // Scroll up (deltaY < 0) -> smaller price span (taller/longer candles)
+      // Scroll down (deltaY > 0) -> larger price span (shorter/compressed candles)
+      const factor = Math.min(1.35, Math.max(0.75, Math.pow(1.0015, e.deltaY)));
+      const nextHalfSpan = halfSpan * factor;
+      rightScale.setAutoScale(false);
+      rightScale.setVisibleRange({
+        from: center - nextHalfSpan,
+        to: center + nextHalfSpan,
+      });
+      container.dispatchEvent(new Event("chartPriceScaleChange"));
+    };
+
+    container.addEventListener("pointerdown", handleVertPointerDown);
+    container.addEventListener("wheel", handlePriceAxisWheel, { passive: false, capture: true });
+    window.addEventListener("pointermove", handleVertPointerMove);
+    window.addEventListener("pointerup", handleVertPointerUp);
+    window.addEventListener("pointercancel", handleVertPointerUp);
+
     const indMap = indicatorSeriesMap.current;
 
     return () => {
+      container.removeEventListener("pointerdown", handleVertPointerDown);
+      container.removeEventListener("wheel", handlePriceAxisWheel, { capture: true });
+      window.removeEventListener("pointermove", handleVertPointerMove);
+      window.removeEventListener("pointerup", handleVertPointerUp);
+      window.removeEventListener("pointercancel", handleVertPointerUp);
       if (ohlcRafRef.current !== null) {
         window.cancelAnimationFrame(ohlcRafRef.current);
         ohlcRafRef.current = null;
@@ -550,9 +673,12 @@ export default function MainChart({
           currentVolumeSeries,
           curIsVolMAShown ? currentVolumeMASeries : null,
           customBarColorMapRef.current,
-          curVolMAPeriod
+          curVolMAPeriod,
+          volUpColorRef.current,
+          volDownColorRef.current
         );
         isApplyingSyncTimeRef.current = true;
+        currentChart.priceScale("right").setAutoScale(true);
         currentChart.timeScale().fitContent();
         window.requestAnimationFrame(() => {
           isApplyingSyncTimeRef.current = false;
@@ -606,7 +732,9 @@ export default function MainChart({
                   candle,
                   chartTypeRef.current,
                   all,
-                  liveVolMAPeriod
+                  liveVolMAPeriod,
+                  volUpColorRef.current,
+                  volDownColorRef.current
                 )
               : undefined;
 
@@ -724,11 +852,13 @@ export default function MainChart({
       volumeSeries,
       isVolMAShownRef.current ? volumeMASeriesRef.current : null,
       customBarColorMapRef.current,
-      volMAPeriodRef.current
+      volMAPeriodRef.current,
+      volUpColorRef.current,
+      volDownColorRef.current
     );
   }, [chartType]);
 
-  // ── Re-render candles when custom Pine bar colors change ───────────
+  // ── Re-render candles when custom Pine bar colors or Volume colors change ──
   useEffect(() => {
     const mainSeries = mainSeriesRef.current;
     const volumeSeries = volumeSeriesRef.current;
@@ -741,10 +871,12 @@ export default function MainChart({
         volumeSeries,
         isVolMAShownRef.current ? volumeMASeriesRef.current : null,
         customBarColorMap,
-        volMAPeriod
+        volMAPeriod,
+        volUpColor,
+        volDownColor
       );
     }
-  }, [customBarColorMap, volMAPeriod]);
+  }, [customBarColorMap, volMAPeriod, volUpColor, volDownColor]);
 
   // ── 3. Render Overlay Indicators on Main Chart ───────────────────────
   useEffect(() => {
@@ -990,7 +1122,7 @@ export default function MainChart({
                 lineWidth,
                 lineStyle: lineStyleNum,
                 priceLineVisible: false,
-                ...(isLevelLine ? { lastValueVisible: false } : {}),
+                ...(isLevelLine || ind.showPaneLabels === false ? { lastValueVisible: false } : {}),
                 ...(disableAutoscale
                   ? {
                       autoscaleInfoProvider: () => null,
@@ -1018,7 +1150,7 @@ export default function MainChart({
             lineWidth: (Math.max(1, Math.min(plot.lineWidth, 4)) as 1 | 2 | 3 | 4),
             lineStyle: plot.lineStyle === "dashed" ? 2 : plot.lineStyle === "dotted" ? 1 : 0,
             priceLineVisible: false,
-            ...(isLevelLine ? { lastValueVisible: false } : {}),
+            ...(isLevelLine || ind.showPaneLabels === false ? { lastValueVisible: false } : {}),
             ...(disableAutoscale
               ? {
                   autoscaleInfoProvider: () => null,
@@ -1074,6 +1206,8 @@ export default function MainChart({
               });
             if (res.success && res.markers) {
               res.markers.forEach((m) => {
+                const upper = (m.text || "").toUpperCase();
+                if (upper.includes("BUY") || upper.includes("SELL")) return;
                 allMarkers.push({
                   time: m.time as unknown as Time,
                   position: m.position,
@@ -1088,6 +1222,8 @@ export default function MainChart({
           }
         } else if (ind.customMarkers) {
           ind.customMarkers.forEach((m) => {
+            const upper = (m.text || "").toUpperCase();
+            if (upper.includes("BUY") || upper.includes("SELL")) return;
             allMarkers.push({
               time: m.time as unknown as Time,
               position: m.position,
@@ -1705,6 +1841,7 @@ export default function MainChart({
             customPlots={allCustomPlots}
             customFills={allCustomFills}
             customBgColors={allCustomBgColors}
+            signalMarkers={allSignalMarkers}
             onAddDrawing={onAddDrawing}
             onFinishTool={onFinishDrawingTool}
           />
@@ -1836,7 +1973,9 @@ function renderData(
   volumeSeries: ISeriesApi<"Histogram">,
   volumeMASeries?: ISeriesApi<"Line"> | null,
   customBarColors?: Map<number, string>,
-  volMAPeriod: number = 20
+  volMAPeriod: number = 20,
+  volUpColor: string = "rgba(38, 166, 154, 0.45)",
+  volDownColor: string = "rgba(239, 83, 80, 0.45)"
 ) {
   const isHA = chartType === "heikin_ashi";
   const displayCandles = isHA ? computeHeikinAshi(candles) : candles;
@@ -1899,10 +2038,7 @@ function renderData(
     candles.map((c) => ({
       time: c.time as Time,
       value: c.volume,
-      color:
-        c.close >= c.open
-          ? "rgba(38, 166, 154, 0.45)"
-          : "rgba(239, 83, 80, 0.45)",
+      color: c.close >= c.open ? volUpColor : volDownColor,
     }))
   );
 
@@ -1921,7 +2057,9 @@ function updateLiveCandle(
   candle: Candle,
   chartType: ChartType,
   allCandles: Candle[],
-  volMAPeriod: number = 20
+  volMAPeriod: number = 20,
+  volUpColor: string = "rgba(38, 166, 154, 0.45)",
+  volDownColor: string = "rgba(239, 83, 80, 0.45)"
 ): number | undefined {
   const isHA = chartType === "heikin_ashi";
   let targetCandle = candle;
@@ -1954,10 +2092,7 @@ function updateLiveCandle(
   volumeSeries.update({
     time: candle.time as Time,
     value: candle.volume,
-    color:
-      candle.close >= candle.open
-        ? "rgba(38, 166, 154, 0.45)"
-        : "rgba(239, 83, 80, 0.45)",
+    color: candle.close >= candle.open ? volUpColor : volDownColor,
   });
 
   if (allCandles.length >= volMAPeriod && volMAPeriod > 0) {

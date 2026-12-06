@@ -3,7 +3,10 @@ import type { ActiveIndicator, IndicatorVisibilityRules } from "../types/chart";
 import type { Candle } from "../types/market";
 import { executePineScript } from "../features/pine/pineEngine";
 import { BUILTIN_INDICATORS } from "../features/indicators/indicatorRegistry";
-import { mergeAlertEnabledState } from "../features/indicators/indicatorPersistence";
+import {
+  applyMarkerStyles,
+  mergeAlertEnabledState,
+} from "../features/indicators/indicatorPersistence";
 
 interface IndicatorSettingsModalProps {
   indicator: ActiveIndicator | null;
@@ -71,6 +74,7 @@ function IndicatorSettingsDialog({
   const [pinned, setPinned] = useState(false);
   const [defaultsMenuOpen, setDefaultsMenuOpen] = useState(false);
   const [activeColorPicker, setActiveColorPicker] = useState<string | null>(null);
+  const [openStylePopover, setOpenStylePopover] = useState<string | null>(null);
 
   // Draft States
   const [params, setParams] = useState<Record<string, number | string | boolean>>(() => ({
@@ -101,6 +105,7 @@ function IndicatorSettingsDialog({
     Record<
       string,
       {
+        title: string;
         visible: boolean;
         color: string;
         lineWidth: number;
@@ -112,6 +117,7 @@ function IndicatorSettingsDialog({
     const meta: Record<
       string,
       {
+        title: string;
         visible: boolean;
         color: string;
         lineWidth: number;
@@ -122,8 +128,10 @@ function IndicatorSettingsDialog({
 
     if (indicator.customPlots && indicator.customPlots.length > 0) {
       indicator.customPlots.forEach((p) => {
+        if (p.id?.startsWith("line_")) return;
         const key = p.id || p.title;
         meta[key] = {
+          title: p.title || p.id || "Plot",
           visible: p.visible ?? true,
           color: p.color,
           lineWidth: p.lineWidth || 2,
@@ -135,6 +143,7 @@ function IndicatorSettingsDialog({
       // Built-in plots from colors
       Object.entries(indicator.colors).forEach(([k, c]) => {
         meta[k] = {
+          title: k,
           visible: true,
           color: c,
           lineWidth: 2,
@@ -147,9 +156,11 @@ function IndicatorSettingsDialog({
     return meta;
   });
 
-  const [initialPlotsMeta] = useState(() => plotsMeta);
-
   // Markers meta (e.g. BUY Signal, SELL Signal)
+  const hasSignalMarkers =
+    Boolean(indicator.customMarkers && indicator.customMarkers.length > 0) ||
+    Boolean(indicator.pineScript && indicator.pineScript.includes("plotshape"));
+
   const [markersMeta, setMarkersMeta] = useState<
     Record<
       string,
@@ -160,11 +171,29 @@ function IndicatorSettingsDialog({
       }
     >
   >(() => {
+    if (indicator.markerStyles) {
+      return {
+        "BUY Signal": indicator.markerStyles["BUY Signal"] ?? {
+          visible: true,
+          location: "Below bar",
+          shape: "triangleUp",
+        },
+        "SELL Signal": indicator.markerStyles["SELL Signal"] ?? {
+          visible: true,
+          location: "Above bar",
+          shape: "triangleDown",
+        },
+      };
+    }
     return {
       "BUY Signal": { visible: true, location: "Below bar", shape: "triangleUp" },
       "SELL Signal": { visible: true, location: "Above bar", shape: "triangleDown" },
     };
   });
+
+  const [showPaneLabels, setShowPaneLabels] = useState<boolean>(
+    () => indicator.showPaneLabels !== false
+  );
 
   // Precision output value
   const [precision, setPrecision] = useState<string>(() => indicator.precision || "Default");
@@ -322,6 +351,18 @@ function IndicatorSettingsDialog({
     }
   };
 
+  const handleSelectLineWidth = (key: string, width: number) => {
+    setPlotsMeta((prev) => {
+      const cur = prev[key];
+      if (!cur) return prev;
+      return {
+        ...prev,
+        [key]: { ...cur, lineWidth: width },
+      };
+    });
+    setOpenStylePopover(null);
+  };
+
   const handleTogglePlotStyle = (key: string) => {
     setPlotsMeta((prev) => {
       const cur = prev[key];
@@ -382,6 +423,8 @@ function IndicatorSettingsDialog({
       colors,
       precision,
       visibilityRules,
+      markerStyles: hasSignalMarkers ? markersMeta : indicator.markerStyles,
+      showPaneLabels,
     };
 
     // If Pine Script, recalculate plots with input overrides
@@ -396,17 +439,12 @@ function IndicatorSettingsDialog({
           const updatedPlots = res.plots.map((p) => {
             const key = p.id || p.title;
             const meta = plotsMeta[key];
-            const initMeta = initialPlotsMeta[key];
-            const colorChanged = meta && initMeta && meta.color !== initMeta.color;
-            const widthChanged = meta && initMeta && meta.lineWidth !== initMeta.lineWidth;
-            const styleChanged = meta && initMeta && meta.lineStyle !== initMeta.lineStyle;
-            const typeChanged = meta && initMeta && meta.plotType !== initMeta.plotType;
             return {
               ...p,
-              color: colorChanged ? meta.color : p.color,
-              lineWidth: widthChanged ? meta.lineWidth : p.lineWidth,
-              lineStyle: styleChanged ? meta.lineStyle : p.lineStyle || "solid",
-              plotType: typeChanged ? meta.plotType : p.plotType || "line",
+              color: meta ? meta.color : p.color,
+              lineWidth: meta ? meta.lineWidth : p.lineWidth,
+              lineStyle: meta ? meta.lineStyle : p.lineStyle || "solid",
+              plotType: meta ? meta.plotType : p.plotType || "line",
               visible: meta?.visible ?? true,
             };
           });
@@ -415,7 +453,9 @@ function IndicatorSettingsDialog({
             ...updated,
             name: res.title || indicator.name,
             customPlots: updatedPlots,
-            customMarkers: res.markers,
+            customMarkers: hasSignalMarkers
+              ? applyMarkerStyles(res.markers, markersMeta)
+              : res.markers,
             customFills: res.fills.map((f) => ({
               ...f,
               color: f.color,
@@ -446,6 +486,9 @@ function IndicatorSettingsDialog({
           visible: meta?.visible ?? true,
         };
       });
+      if (hasSignalMarkers && updated.customMarkers) {
+        updated.customMarkers = applyMarkerStyles(updated.customMarkers, markersMeta);
+      }
     }
 
     onSave(updated);
@@ -692,35 +735,83 @@ function IndicatorSettingsDialog({
                         </svg>
                       )}
                     </div>
-                    <span className="tv-checkbox-text">{plotKey}</span>
+                    <span className="tv-checkbox-text">{meta.title}</span>
                   </div>
 
                   <div className="tv-style-right">
-                    {/* Line preview button with color and thickness */}
-                    <button
-                      type="button"
-                      className="tv-line-preview-btn"
-                      title="Line color and thickness"
-                      onClick={() => handleOpenColorPicker(plotKey)}
-                    >
-                      <svg width="48" height="16" viewBox="0 0 48 16">
-                        <line
-                          x1="0"
-                          y1="8"
-                          x2="48"
-                          y2="8"
-                          stroke={meta.color}
-                          strokeWidth={meta.lineWidth * 1.5}
-                          strokeDasharray={
-                            meta.lineStyle === "dashed"
-                              ? "6,3"
-                              : meta.lineStyle === "dotted"
-                              ? "2,2"
-                              : undefined
-                          }
-                        />
-                      </svg>
-                    </button>
+                    {/* Line preview button with color and thickness popover */}
+                    <div className="tv-line-preview-wrap">
+                      <button
+                        type="button"
+                        className={`tv-line-preview-btn ${openStylePopover === plotKey ? "open" : ""}`}
+                        title="Line color and thickness"
+                        onClick={() =>
+                          setOpenStylePopover((prev) => (prev === plotKey ? null : plotKey))
+                        }
+                      >
+                        <svg width="48" height="16" viewBox="0 0 48 16">
+                          <line
+                            x1="0"
+                            y1="8"
+                            x2="48"
+                            y2="8"
+                            stroke={meta.color}
+                            strokeWidth={meta.lineWidth * 1.4}
+                            strokeDasharray={
+                              meta.lineStyle === "dashed"
+                                ? "6,3"
+                                : meta.lineStyle === "dotted"
+                                ? "2,2"
+                                : undefined
+                            }
+                          />
+                        </svg>
+                      </button>
+
+                      {openStylePopover === plotKey && (
+                        <div className="tv-thickness-popover">
+                          {[1, 2, 3, 4].map((w) => {
+                            const isSelected = meta.lineWidth === w;
+                            return (
+                              <button
+                                key={w}
+                                type="button"
+                                className={`tv-thickness-option ${isSelected ? "selected" : ""}`}
+                                title={`Thickness ${w}px`}
+                                onClick={() => handleSelectLineWidth(plotKey, w)}
+                              >
+                                <svg width="56" height="14" viewBox="0 0 56 14">
+                                  <line
+                                    x1="2"
+                                    y1="7"
+                                    x2="54"
+                                    y2="7"
+                                    stroke={isSelected ? "#ffffff" : "#131722"}
+                                    strokeWidth={w * 1.35}
+                                    strokeLinecap="round"
+                                  />
+                                </svg>
+                              </button>
+                            );
+                          })}
+                          <div className="tv-thickness-divider" />
+                          <button
+                            type="button"
+                            className="tv-thickness-color-btn"
+                            onClick={() => {
+                              setOpenStylePopover(null);
+                              handleOpenColorPicker(plotKey);
+                            }}
+                          >
+                            <span
+                              className="tv-thickness-color-swatch"
+                              style={{ background: meta.color }}
+                            />
+                            <span>Color</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
 
                     {/* Line Style Toggle */}
                     <button
@@ -746,64 +837,85 @@ function IndicatorSettingsDialog({
               ))}
 
               {/* BUY & SELL Signal Markers */}
-              {Object.entries(markersMeta).map(([markerKey, meta]) => (
-                <div key={markerKey} className="tv-style-row">
-                  <div
-                    className="tv-style-left"
-                    onClick={() => {
-                      setMarkersMeta((prev) => ({
-                        ...prev,
-                        [markerKey]: { ...meta, visible: !meta.visible },
-                      }));
-                    }}
-                  >
-                    <div className={`tv-custom-checkbox ${meta.visible ? "checked" : ""}`}>
-                      {meta.visible && (
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="3">
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                      )}
-                    </div>
-                    <span className="tv-checkbox-text">{markerKey}</span>
-                  </div>
-
-                  <div className="tv-style-right">
-                    {/* Shape icon */}
+              {hasSignalMarkers &&
+                Object.entries(markersMeta).map(([markerKey, meta]) => (
+                  <div key={markerKey} className="tv-style-row">
                     <div
-                      style={{
-                        width: "36px",
-                        height: "32px",
-                        border: "1px solid #e0e3eb",
-                        borderRadius: "6px",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        fontSize: "14px",
-                      }}
-                    >
-                      {markerKey.includes("BUY") ? "⌂" : "⍽"}
-                    </div>
-
-                    {/* Location dropdown */}
-                    <select
-                      className="tv-select-box"
-                      value={meta.location}
-                      onChange={(e) => {
-                        const newLoc = e.target.value;
+                      className="tv-style-left"
+                      onClick={() => {
                         setMarkersMeta((prev) => ({
                           ...prev,
-                          [markerKey]: { ...meta, location: newLoc },
+                          [markerKey]: { ...meta, visible: !meta.visible },
                         }));
                       }}
                     >
-                      <option value="Below bar">Below bar</option>
-                      <option value="Above bar">Above bar</option>
-                      <option value="Top">Top</option>
-                      <option value="Bottom">Bottom</option>
-                    </select>
+                      <div className={`tv-custom-checkbox ${meta.visible ? "checked" : ""}`}>
+                        {meta.visible && (
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="3">
+                            <polyline points="20 6 9 17 4 12" />
+                          </svg>
+                        )}
+                      </div>
+                      <span className="tv-checkbox-text">{markerKey}</span>
+                    </div>
+
+                    <div className="tv-style-right">
+                      {/* Shape icon */}
+                      <div
+                        style={{
+                          width: "36px",
+                          height: "32px",
+                          border: "1px solid #e0e3eb",
+                          borderRadius: "6px",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontSize: "14px",
+                        }}
+                      >
+                        {markerKey.includes("BUY") ? "⌂" : "⍽"}
+                      </div>
+
+                      {/* Location dropdown */}
+                      <select
+                        className="tv-select-box"
+                        value={meta.location}
+                        onChange={(e) => {
+                          const newLoc = e.target.value;
+                          setMarkersMeta((prev) => ({
+                            ...prev,
+                            [markerKey]: { ...meta, location: newLoc },
+                          }));
+                        }}
+                      >
+                        <option value="Below bar">Below bar</option>
+                        <option value="Above bar">Above bar</option>
+                        <option value="Top">Top</option>
+                        <option value="Bottom">Bottom</option>
+                      </select>
+                    </div>
                   </div>
+                ))}
+
+              {/* Graphic Objects */}
+              <div className="tv-section-header" style={{ marginTop: "20px" }}>
+                GRAPHIC OBJECTS
+              </div>
+              <div className="tv-style-row">
+                <div
+                  className="tv-style-left"
+                  onClick={() => setShowPaneLabels((v) => !v)}
+                >
+                  <div className={`tv-custom-checkbox ${showPaneLabels ? "checked" : ""}`}>
+                    {showPaneLabels && (
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="3">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                    )}
+                  </div>
+                  <span className="tv-checkbox-text">Pane labels</span>
                 </div>
-              ))}
+              </div>
 
               {/* Output Values */}
               <div className="tv-section-header" style={{ marginTop: "24px" }}>

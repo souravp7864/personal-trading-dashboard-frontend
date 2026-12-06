@@ -1,4 +1,9 @@
-import type { ActiveIndicator, PineAlertCondition } from "../../types/chart";
+import type {
+  ActiveIndicator,
+  MarkerStyleConfig,
+  PineAlertCondition,
+  PineCustomMarker,
+} from "../../types/chart";
 import type { Candle } from "../../types/market";
 import { executePineScript } from "../pine/pineEngine";
 import { BUILTIN_INDICATORS } from "./indicatorRegistry";
@@ -16,6 +21,37 @@ export function mergeAlertEnabledState(
       (a) => a.id === nextAlert.id || a.title === nextAlert.title
     );
     return prev ? { ...nextAlert, enabled: prev.enabled } : nextAlert;
+  });
+}
+
+export function applyMarkerStyles(
+  markers: PineCustomMarker[],
+  markerStyles?: Record<string, MarkerStyleConfig>
+): PineCustomMarker[] {
+  if (!markerStyles) return markers;
+  const buyMeta = markerStyles["BUY Signal"];
+  const sellMeta = markerStyles["SELL Signal"];
+
+  const toPosition = (loc?: string, fallback: PineCustomMarker["position"] = "belowBar") => {
+    if (loc === "Below bar" || loc === "Bottom") return "belowBar" as const;
+    if (loc === "Above bar" || loc === "Top") return "aboveBar" as const;
+    return fallback;
+  };
+
+  return markers.flatMap((m) => {
+    const upperText = (m.text || "").toUpperCase();
+    const isBuy = upperText.includes("BUY") || (!upperText.includes("SELL") && m.shape === "arrowUp");
+    const isSell = upperText.includes("SELL") || (!upperText.includes("BUY") && m.shape === "arrowDown");
+
+    if (isBuy && buyMeta) {
+      if (!buyMeta.visible) return [];
+      return [{ ...m, position: toPosition(buyMeta.location, m.position) }];
+    }
+    if (isSell && sellMeta) {
+      if (!sellMeta.visible) return [];
+      return [{ ...m, position: toPosition(sellMeta.location, m.position) }];
+    }
+    return [m];
   });
 }
 
@@ -139,7 +175,7 @@ export function recalculateIndicatorForCandles(
           name: res.title || indicator.name,
           category: res.overlay ? "overlay" : "oscillator",
           customPlots: updatedPlots,
-          customMarkers: res.markers,
+          customMarkers: applyMarkerStyles(res.markers, indicator.markerStyles),
           customFills: res.fills.map((f) => ({
             ...f,
             color: f.color,

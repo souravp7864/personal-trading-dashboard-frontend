@@ -260,7 +260,9 @@ function AuthenticatedDashboard({
     browserNotificationsEnabled: settings.alertPopupEnabled,
   });
   const [ticker, setTicker] = useState<Ticker24h | null>(null);
-  const [showWatchlist, setShowWatchlist] = useState(true);
+  const [showWatchlist, setShowWatchlist] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth > 768 : true
+  );
 
   // ── Persist states ───────────────────────────────────────────────
   useEffect(() => {
@@ -473,6 +475,9 @@ function AuthenticatedDashboard({
     (sym: string) => {
       if (sym === symbol && !syncOptions.symbol) return;
       setTicker(null);
+      if (typeof window !== "undefined" && window.innerWidth <= 768) {
+        setShowWatchlist(false);
+      }
       setWatchlist((prev) => (prev.includes(sym) ? prev : [...prev, sym]));
       setDrawingsBySymbol((prev) =>
         prev[sym]
@@ -705,16 +710,6 @@ function AuthenticatedDashboard({
         onToggleWatchlist={() => setShowWatchlist((v) => !v)}
       />
 
-      {showWatchlist && (
-        <Watchlist
-          activeSymbol={symbol}
-          watchlist={watchlist}
-          onSelectSymbol={handleSymbolChange}
-          onRemoveSymbol={handleRemoveFromWatchlist}
-          onAddSymbol={() => setSearchOpen(true)}
-        />
-      )}
-
       {/* Left Drawing Toolbar */}
       <DrawingToolbar
         activeTool={activeDrawingTool}
@@ -836,6 +831,23 @@ function AuthenticatedDashboard({
           onAddIndicator={handleAddCustomPineIndicator}
         />
       </div>
+
+      {/* Right Watchlist Panel */}
+      {showWatchlist && (
+        <>
+          <div
+            className="watchlist-mobile-backdrop"
+            onClick={() => setShowWatchlist(false)}
+          />
+          <Watchlist
+            activeSymbol={symbol}
+            watchlist={watchlist}
+            onSelectSymbol={handleSymbolChange}
+            onRemoveSymbol={handleRemoveFromWatchlist}
+            onAddSymbol={() => setSearchOpen(true)}
+          />
+        </>
+      )}
 
       <SymbolSearch
         open={searchOpen}

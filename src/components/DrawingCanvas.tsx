@@ -6,6 +6,7 @@ import type {
   PineCustomPlot,
   PineCustomFill,
   PineCustomBgColor,
+  PineCustomMarker,
 } from "../types/chart";
 import { getDateKeyInTimezone } from "../utils/timezone";
 
@@ -26,6 +27,7 @@ interface DrawingCanvasProps {
   customPlots?: PineCustomPlot[];
   customFills?: PineCustomFill[];
   customBgColors?: PineCustomBgColor[];
+  signalMarkers?: PineCustomMarker[];
   onAddDrawing: (drawing: ChartDrawing) => void;
   onFinishTool: () => void;
 }
@@ -42,14 +44,24 @@ const DrawingCanvas = memo(function DrawingCanvas({
   customPlots,
   customFills,
   customBgColors,
+  signalMarkers,
   onAddDrawing,
   onFinishTool,
 }: DrawingCanvasProps) {
+  const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafIdRef = useRef<number | null>(null);
   const [startPoint, setStartPoint] = useState<DrawingPoint | null>(null);
   const [currentMouse, setCurrentMouse] = useState<DrawingPoint | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
+
+  const candleMap = useMemo(() => {
+    const map = new Map<number, Candle>();
+    for (const c of candles) {
+      map.set(c.time, c);
+    }
+    return map;
+  }, [candles]);
 
   // Precompute session break timestamps when candles/interval/timezone change (not per pan frame)
   const sessionBreakTimes = useMemo(() => {
@@ -143,29 +155,34 @@ const DrawingCanvas = memo(function DrawingCanvas({
 
   // ── Redraw Canvas ────────────────────────────────────────────────────
   const redraw = useCallback(() => {
+    const bgCanvas = bgCanvasRef.current;
     const canvas = canvasRef.current;
     if (!canvas || !chart || !mainSeries) return;
 
     const ctx = canvas.getContext("2d");
+    const bgCtx = bgCanvas?.getContext("2d") ?? null;
     if (!ctx) return;
 
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (bgCanvas && bgCtx) {
+      bgCtx.clearRect(0, 0, bgCanvas.width, bgCanvas.height);
+    }
 
     const timeScale = chart.timeScale();
 
-    // 0a. Draw Pine Script bgcolor() vertical background highlights
-    if (customBgColors && customBgColors.length > 0) {
+    // 0a. Draw Pine Script bgcolor() vertical background highlights (Back layer)
+    if (bgCanvas && bgCtx && customBgColors && customBgColors.length > 0) {
       customBgColors.forEach((bg) => {
         const x = timeScale.timeToCoordinate(bg.time as unknown as Time);
-        if (x !== null && x >= -20 && x <= canvas.width + 20) {
-          ctx.fillStyle = bg.color;
-          ctx.fillRect(x - 5, 0, 10, canvas.height);
+        if (x !== null && x >= -20 && x <= bgCanvas.width + 20) {
+          bgCtx.fillStyle = bg.color;
+          bgCtx.fillRect(x - 5, 0, 10, bgCanvas.height);
         }
       });
     }
 
-    // 0b. Draw Pine Script fill() cloud bands between two plots (e.g. EMA Cloud)
-    if (preparedFills.length > 0) {
+    // 0b. Draw Pine Script fill() cloud bands between two plots (Back layer, behind candles)
+    if (bgCtx && preparedFills.length > 0) {
       for (let fIdx = 0; fIdx < preparedFills.length; fIdx++) {
         const { fill, pairs } = preparedFills[fIdx];
         const validPoints: { x: number; y1: number; y2: number; dataIndex: number }[] = [];
@@ -186,17 +203,17 @@ const DrawingCanvas = memo(function DrawingCanvas({
 
             const drawSegment = (from: number, to: number, color: string) => {
               if (to <= from) return;
-              ctx.fillStyle = color;
-              ctx.beginPath();
-              ctx.moveTo(validPoints[from].x, validPoints[from].y1);
+              bgCtx.fillStyle = color;
+              bgCtx.beginPath();
+              bgCtx.moveTo(validPoints[from].x, validPoints[from].y1);
               for (let i = from + 1; i <= to; i++) {
-                ctx.lineTo(validPoints[i].x, validPoints[i].y1);
+                bgCtx.lineTo(validPoints[i].x, validPoints[i].y1);
               }
               for (let i = to; i >= from; i--) {
-                ctx.lineTo(validPoints[i].x, validPoints[i].y2);
+                bgCtx.lineTo(validPoints[i].x, validPoints[i].y2);
               }
-              ctx.closePath();
-              ctx.fill();
+              bgCtx.closePath();
+              bgCtx.fill();
             };
 
             for (let i = 1; i < validPoints.length; i++) {
@@ -209,25 +226,25 @@ const DrawingCanvas = memo(function DrawingCanvas({
             }
           }
         } else if (validPoints.length > 1) {
-          ctx.fillStyle = fill.color;
-          ctx.beginPath();
-          ctx.moveTo(validPoints[0].x, validPoints[0].y1);
+          bgCtx.fillStyle = fill.color;
+          bgCtx.beginPath();
+          bgCtx.moveTo(validPoints[0].x, validPoints[0].y1);
           for (let i = 1; i < validPoints.length; i++) {
-            ctx.lineTo(validPoints[i].x, validPoints[i].y1);
+            bgCtx.lineTo(validPoints[i].x, validPoints[i].y1);
           }
           for (let i = validPoints.length - 1; i >= 0; i--) {
-            ctx.lineTo(validPoints[i].x, validPoints[i].y2);
+            bgCtx.lineTo(validPoints[i].x, validPoints[i].y2);
           }
-          ctx.closePath();
-          ctx.fill();
+          bgCtx.closePath();
+          bgCtx.fill();
         }
       }
     }
 
-    // 0c. Draw Session breaks (TradingView style vertical day-boundary dividers on intraday charts)
-    if (sessionBreaks?.enabled && sessionBreakTimes.length > 0) {
-      ctx.strokeStyle = sessionBreaks.color;
-      ctx.lineWidth = 1;
+    // 0c. Draw Session breaks (Back layer, behind candles)
+    if (bgCanvas && bgCtx && sessionBreaks?.enabled && sessionBreakTimes.length > 0) {
+      bgCtx.strokeStyle = sessionBreaks.color;
+      bgCtx.lineWidth = 1;
       const dash =
         sessionBreaks.lineStyle === "dotted"
           ? [2, 2]
@@ -235,17 +252,17 @@ const DrawingCanvas = memo(function DrawingCanvas({
           ? []
           : [4, 4];
 
-      ctx.setLineDash(dash);
+      bgCtx.setLineDash(dash);
       for (let i = 0; i < sessionBreakTimes.length; i++) {
         const x = timeScale.timeToCoordinate(sessionBreakTimes[i] as unknown as Time);
-        if (x !== null && x >= 0 && x <= canvas.width) {
-          ctx.beginPath();
-          ctx.moveTo(x, 0);
-          ctx.lineTo(x, canvas.height);
-          ctx.stroke();
+        if (x !== null && x >= 0 && x <= bgCanvas.width) {
+          bgCtx.beginPath();
+          bgCtx.moveTo(x, 0);
+          bgCtx.lineTo(x, bgCanvas.height);
+          bgCtx.stroke();
         }
       }
-      ctx.setLineDash([]);
+      bgCtx.setLineDash([]);
     }
 
     // 0d. Draw MTF / Level Line labels (PDH, PDL, PWH, PWL, PMH, PML) directly on the chart
@@ -280,6 +297,76 @@ const DrawingCanvas = memo(function DrawingCanvas({
         ctx.fillStyle = plot.color || "#2962ff";
         ctx.fillText(plot.title, labelX, labelY);
       }
+      ctx.textBaseline = "alphabetic";
+    }
+
+    // 0e. Draw TradingView-style BUY / SELL speech-bubble badges
+    if (signalMarkers && signalMarkers.length > 0) {
+      const rightScaleW = Math.max(50, chart.priceScale("right").width());
+      ctx.font = "700 11px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "center";
+
+      for (const m of signalMarkers) {
+        const candle = candleMap.get(m.time);
+        if (!candle) continue;
+        const x = timeScale.timeToCoordinate(m.time as unknown as Time);
+        if (x === null || x < -30 || x > canvas.width - rightScaleW + 20) continue;
+
+        const isAbove = m.position === "aboveBar";
+        const anchorPrice = isAbove ? candle.high : candle.low;
+        const rawY = mainSeries.priceToCoordinate(anchorPrice);
+        if (rawY === null) continue;
+
+        const labelText = (m.text || (isAbove ? "SELL" : "BUY")).trim();
+        const isSell = labelText.toUpperCase().includes("SELL") || isAbove;
+        const bgColor = isSell ? "#f23645" : "#089981";
+        const textW = ctx.measureText(labelText).width;
+        const boxW = Math.max(36, textW + 14);
+        const boxH = 20;
+        const arrowH = 5;
+        const arrowW = 5;
+        const gap = 6;
+        const r = 4;
+
+        const tipY = isAbove ? rawY - gap : rawY + gap;
+        const boxTop = isAbove ? tipY - arrowH - boxH : tipY + arrowH;
+        const boxLeft = x - boxW / 2;
+
+        ctx.fillStyle = bgColor;
+        ctx.beginPath();
+        ctx.moveTo(boxLeft + r, boxTop);
+        ctx.lineTo(boxLeft + boxW - r, boxTop);
+        ctx.quadraticCurveTo(boxLeft + boxW, boxTop, boxLeft + boxW, boxTop + r);
+        ctx.lineTo(boxLeft + boxW, boxTop + boxH - r);
+        ctx.quadraticCurveTo(
+          boxLeft + boxW,
+          boxTop + boxH,
+          boxLeft + boxW - r,
+          boxTop + boxH
+        );
+        if (isAbove) {
+          ctx.lineTo(x + arrowW, boxTop + boxH);
+          ctx.lineTo(x, tipY);
+          ctx.lineTo(x - arrowW, boxTop + boxH);
+        }
+        ctx.lineTo(boxLeft + r, boxTop + boxH);
+        ctx.quadraticCurveTo(boxLeft, boxTop + boxH, boxLeft, boxTop + boxH - r);
+        ctx.lineTo(boxLeft, boxTop + r);
+        ctx.quadraticCurveTo(boxLeft, boxTop, boxLeft + r, boxTop);
+        if (!isAbove) {
+          ctx.moveTo(x - arrowW, boxTop);
+          ctx.lineTo(x, tipY);
+          ctx.lineTo(x + arrowW, boxTop);
+        }
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(labelText, x, boxTop + boxH / 2 + 0.5);
+      }
+
+      ctx.textAlign = "left";
       ctx.textBaseline = "alphabetic";
     }
 
@@ -436,9 +523,12 @@ const DrawingCanvas = memo(function DrawingCanvas({
     preparedFills,
     customPlots,
     customBgColors,
+    signalMarkers,
+    candleMap,
   ]);
 
   const scheduleRedraw = useCallback(() => {
+    redraw();
     if (rafIdRef.current !== null) return;
     rafIdRef.current = window.requestAnimationFrame(() => {
       rafIdRef.current = null;
@@ -446,14 +536,37 @@ const DrawingCanvas = memo(function DrawingCanvas({
     });
   }, [redraw]);
 
-  // ── Sync with chart panning / scrolling / resizing ───────────────────
+  // ── Sync with chart panning / scrolling / price-axis drag / resizing ───
   useEffect(() => {
     if (!chart) return;
 
     const timeScale = chart.timeScale();
     const sub = () => scheduleRedraw();
+    const parentEl = canvasRef.current?.parentElement;
+    let isPointerDownOnChart = false;
+
+    const handleParentPointerDown = () => {
+      isPointerDownOnChart = true;
+    };
+    const handleWindowPointerMove = () => {
+      if (isPointerDownOnChart) {
+        scheduleRedraw();
+      }
+    };
+    const handleWindowPointerUp = () => {
+      if (isPointerDownOnChart) {
+        isPointerDownOnChart = false;
+        scheduleRedraw();
+      }
+    };
 
     timeScale.subscribeVisibleLogicalRangeChange(sub);
+    parentEl?.addEventListener("chartPriceScaleChange", sub);
+    parentEl?.addEventListener("wheel", sub, { passive: true });
+    parentEl?.addEventListener("dblclick", sub);
+    parentEl?.addEventListener("pointerdown", handleParentPointerDown);
+    window.addEventListener("pointermove", handleWindowPointerMove);
+    window.addEventListener("pointerup", handleWindowPointerUp);
     scheduleRedraw();
 
     return () => {
@@ -466,6 +579,12 @@ const DrawingCanvas = memo(function DrawingCanvas({
       } catch {
         /* ignore */
       }
+      parentEl?.removeEventListener("chartPriceScaleChange", sub);
+      parentEl?.removeEventListener("wheel", sub);
+      parentEl?.removeEventListener("dblclick", sub);
+      parentEl?.removeEventListener("pointerdown", handleParentPointerDown);
+      window.removeEventListener("pointermove", handleWindowPointerMove);
+      window.removeEventListener("pointerup", handleWindowPointerUp);
     };
   }, [chart, scheduleRedraw]);
 
@@ -480,6 +599,10 @@ const DrawingCanvas = memo(function DrawingCanvas({
         if (width > 0 && height > 0) {
           canvas.width = width;
           canvas.height = height;
+          if (bgCanvasRef.current) {
+            bgCanvasRef.current.width = width;
+            bgCanvasRef.current.height = height;
+          }
           scheduleRedraw();
         }
       }
@@ -553,13 +676,16 @@ const DrawingCanvas = memo(function DrawingCanvas({
   };
 
   return (
-    <canvas
-      ref={canvasRef}
-      className={`drawing-overlay-canvas ${activeTool !== "cursor" ? "drawing-active" : ""}`}
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-    />
+    <>
+      <canvas ref={bgCanvasRef} className="drawing-bg-canvas" />
+      <canvas
+        ref={canvasRef}
+        className={`drawing-overlay-canvas ${activeTool !== "cursor" ? "drawing-active" : ""}`}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+      />
+    </>
   );
 });
 
