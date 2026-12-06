@@ -1,0 +1,891 @@
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import type { Interval, Ticker24h } from "./types/market";
+import type { ChartType, ActiveIndicator, IndicatorDefinition } from "./types/chart";
+import type { ChartDrawing, DrawingType } from "./types/drawing";
+import {
+  DEFAULT_LAYOUT_SYNC,
+  getLayoutPreset,
+  type ChartPaneConfig,
+  type LayoutSyncOptions,
+} from "./types/layout";
+import { fetchTicker24h } from "./services/marketApi";
+import TopToolbar from "./components/TopToolbar";
+import SymbolSearch from "./components/SymbolSearch";
+import MainChart from "./components/MainChart";
+import Watchlist from "./components/Watchlist";
+import IndicatorModal from "./components/IndicatorModal";
+import DrawingToolbar from "./components/DrawingToolbar";
+import SettingsModal from "./components/SettingsModal";
+import PineEditor from "./components/PineEditor";
+import IndicatorSettingsModal from "./components/IndicatorSettingsModal";
+import TelegramSettingsModal from "./components/TelegramSettingsModal";
+import LoginPage from "./components/LoginPage";
+import UserManagementModal from "./components/UserManagementModal";
+import {
+  fetchCurrentUser,
+  clearAuthToken,
+  type AuthUser,
+} from "./services/authApi";
+import { useSignalNotificationMonitor } from "./features/telegram/useSignalNotificationMonitor";
+import {
+  type ChartSettings,
+  DEFAULT_SETTINGS,
+  loadDefaultSettingsTemplate,
+} from "./types/settings";
+import type { Candle } from "./types/market";
+import {
+  recalculateAllIndicators,
+  hydrateIndicatorScript,
+  stripComputedIndicatorData,
+} from "./features/indicators/indicatorPersistence";
+import { executePineScript } from "./features/pine/pineEngine";
+
+const WATCHLIST_KEY = "cryptoChart_watchlist";
+const CHART_TYPE_KEY = "cryptoChart_chartType";
+const INDICATORS_KEY = "cryptoChart_indicators";
+const SETTINGS_KEY = "cryptoChart_settings";
+const LAYOUT_ID_KEY = "cryptoChart_layoutId";
+const LAYOUT_SYNC_KEY = "cryptoChart_layoutSync";
+const PANES_KEY = "cryptoChart_panes";
+
+const DEFAULT_WATCHLIST = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"];
+
+const DEFAULT_INDICATORS: ActiveIndicator[] = [
+  {
+    instanceId: "default_sma_20",
+    defId: "sma",
+    name: "Simple Moving Average",
+    shortName: "SMA",
+    category: "overlay",
+    visible: true,
+    params: { period: 20 },
+    colors: { line: "#2962ff" },
+  },
+];
+
+function loadStored<T>(key: string, fallback: T): T {
+  try {
+    const saved = localStorage.getItem(key);
+    return saved ? JSON.parse(saved) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export default function App() {
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [usersModalOpen, setUsersModalOpen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchCurrentUser()
+      .then((u) => {
+        if (active) {
+          setAuthUser(u);
+          setAuthChecking(false);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAuthUser(null);
+          setAuthChecking(false);
+        }
+      });
+
+    const handleUnauthorized = () => {
+      setAuthUser(null);
+      setUsersModalOpen(false);
+    };
+    window.addEventListener("cryptoChart_unauthorized", handleUnauthorized);
+    return () => {
+      active = false;
+      window.removeEventListener("cryptoChart_unauthorized", handleUnauthorized);
+    };
+  }, []);
+
+  const handleLogout = useCallback(() => {
+    clearAuthToken();
+    setAuthUser(null);
+    setUsersModalOpen(false);
+  }, []);
+
+  if (authChecking) {
+    return (
+      <div className="login-page-backdrop">
+        <div className="login-checking">Verifying session...</div>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return <LoginPage onLoginSuccess={(user) => setAuthUser(user)} />;
+  }
+
+  return (
+    <AuthenticatedDashboard
+      currentUser={authUser}
+      usersModalOpen={usersModalOpen}
+      onOpenUsers={() => setUsersModalOpen(true)}
+      onCloseUsers={() => setUsersModalOpen(false)}
+      onLogout={handleLogout}
+    />
+  );
+}
+
+function AuthenticatedDashboard({
+  currentUser,
+  usersModalOpen,
+  onOpenUsers,
+  onCloseUsers,
+  onLogout,
+}: {
+  currentUser: AuthUser;
+  usersModalOpen: boolean;
+  onOpenUsers: () => void;
+  onCloseUsers: () => void;
+  onLogout: () => void;
+}) {
+  const [layoutId, setLayoutId] = useState<string>(() =>
+    loadStored<string>(LAYOUT_ID_KEY, "1")
+  );
+  const [syncOptions, setSyncOptions] = useState<LayoutSyncOptions>(() => {
+    const stored = loadStored<Partial<LayoutSyncOptions>>(LAYOUT_SYNC_KEY, {});
+    if (stored.indicators === undefined && stored.chartType === undefined) {
+      return { ...DEFAULT_LAYOUT_SYNC, ...stored, crosshair: false };
+    }
+    return { ...DEFAULT_LAYOUT_SYNC, ...stored };
+  });
+
+  const [panes, setPanes] = useState<ChartPaneConfig[]>(() => {
+    const preset = getLayoutPreset(loadStored<string>(LAYOUT_ID_KEY, "1"));
+    const savedPanes = loadStored<ChartPaneConfig[] | null>(PANES_KEY, null);
+    if (savedPanes && savedPanes.length > 0) {
+      const hydrated = savedPanes.map((p) => ({
+        ...p,
+        activeIndicators: (p.activeIndicators || []).map(hydrateIndicatorScript),
+      }));
+      if (hydrated.length >= preset.count) return hydrated.slice(0, preset.count);
+      const extra: ChartPaneConfig[] = [];
+      for (let i = hydrated.length; i < preset.count; i++) {
+        extra.push({
+          id: `pane_${i}_${Date.now()}`,
+          symbol: DEFAULT_WATCHLIST[i % DEFAULT_WATCHLIST.length],
+          interval: hydrated[0].interval,
+          chartType: hydrated[0].chartType,
+          activeIndicators: stripComputedIndicatorData(hydrated[0].activeIndicators),
+        });
+      }
+      return [...hydrated, ...extra];
+    }
+    return [
+      {
+        id: "pane_0",
+        symbol: "BTCUSDT",
+        interval: "1h",
+        chartType: loadStored<ChartType>(CHART_TYPE_KEY, "candles"),
+        activeIndicators: loadStored<ActiveIndicator[]>(
+          INDICATORS_KEY,
+          DEFAULT_INDICATORS
+        ).map(hydrateIndicatorScript),
+      },
+    ];
+  });
+
+  const [activePaneId, setActivePaneId] = useState<string>("pane_0");
+
+  const activePane = useMemo(
+    () => panes.find((p) => p.id === activePaneId) ?? panes[0],
+    [panes, activePaneId]
+  );
+
+  const symbol = activePane.symbol;
+  const interval = activePane.interval;
+  const chartType = activePane.chartType;
+  const activeIndicators = activePane.activeIndicators;
+
+  const activePreset = useMemo(() => getLayoutPreset(layoutId), [layoutId]);
+
+  const [syncedCrosshairTime, setSyncedCrosshairTime] = useState<{
+    sourcePaneId: string;
+    time: number | null;
+  } | null>(null);
+  const [syncedTimeRange, setSyncedTimeRange] = useState<{
+    sourcePaneId: string;
+    range: { from: number; to: number };
+  } | null>(null);
+
+  const [activeDrawingTool, setActiveDrawingTool] = useState<DrawingType>("cursor");
+  const [drawingsBySymbol, setDrawingsBySymbol] = useState<Record<string, ChartDrawing[]>>(
+    () => ({
+      [panes[0]?.symbol || "BTCUSDT"]: loadStored<ChartDrawing[]>(
+        `cryptoChart_drawings_${panes[0]?.symbol || "BTCUSDT"}`,
+        []
+      ),
+    })
+  );
+  const drawings = useMemo(
+    () =>
+      drawingsBySymbol[symbol] ??
+      loadStored<ChartDrawing[]>(`cryptoChart_drawings_${symbol}`, []),
+    [drawingsBySymbol, symbol]
+  );
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [indicatorModalOpen, setIndicatorModalOpen] = useState(false);
+  const [editingIndicator, setEditingIndicator] = useState<ActiveIndicator | null>(null);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [pineEditorOpen, setPineEditorOpen] = useState(false);
+  const [telegramModalOpen, setTelegramModalOpen] = useState(false);
+  const [candles, setCandles] = useState<Candle[]>([]);
+
+  const [watchlist, setWatchlist] = useState<string[]>(() =>
+    loadStored<string[]>(WATCHLIST_KEY, DEFAULT_WATCHLIST)
+  );
+  const [settings, setSettings] = useState<ChartSettings>(() => {
+    const fallback = loadDefaultSettingsTemplate();
+    return {
+      ...DEFAULT_SETTINGS,
+      ...loadStored<Partial<ChartSettings>>(SETTINGS_KEY, fallback),
+    };
+  });
+
+  // ── Real-Time Telegram & Browser Push Signal Monitor (Active + Watchlist) ──
+  useSignalNotificationMonitor({
+    symbol,
+    interval,
+    candles,
+    activeIndicators,
+    watchlist,
+    browserNotificationsEnabled: settings.alertPopupEnabled,
+  });
+  const [ticker, setTicker] = useState<Ticker24h | null>(null);
+  const [showWatchlist, setShowWatchlist] = useState(true);
+
+  // ── Persist states ───────────────────────────────────────────────
+  useEffect(() => {
+    localStorage.setItem(WATCHLIST_KEY, JSON.stringify(watchlist));
+  }, [watchlist]);
+
+  useEffect(() => {
+    localStorage.setItem(LAYOUT_ID_KEY, JSON.stringify(layoutId));
+  }, [layoutId]);
+
+  useEffect(() => {
+    localStorage.setItem(LAYOUT_SYNC_KEY, JSON.stringify(syncOptions));
+  }, [syncOptions]);
+
+  useEffect(() => {
+    try {
+      const compactPanes = panes.map((p) => ({
+        ...p,
+        activeIndicators: stripComputedIndicatorData(p.activeIndicators),
+      }));
+      localStorage.setItem(PANES_KEY, JSON.stringify(compactPanes));
+      localStorage.setItem(CHART_TYPE_KEY, JSON.stringify(activePane.chartType));
+      localStorage.setItem(
+        INDICATORS_KEY,
+        JSON.stringify(stripComputedIndicatorData(activePane.activeIndicators))
+      );
+    } catch {
+      /* ignore storage quota errors */
+    }
+  }, [panes, activePane]);
+
+  useEffect(() => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  }, [settings]);
+
+  useEffect(() => {
+    localStorage.setItem(`cryptoChart_drawings_${symbol}`, JSON.stringify(drawings));
+  }, [drawings, symbol]);
+
+  // ── Fetch 24-hour ticker for active symbol ───────────────────────
+  useEffect(() => {
+    let cancelled = false;
+
+    async function load() {
+      try {
+        const data = await fetchTicker24h(symbol);
+        if (!cancelled) setTicker(data);
+      } catch {
+        /* silent */
+      }
+    }
+
+    load();
+    const id = window.setInterval(load, 5_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [symbol]);
+
+  const setActiveIndicators = useCallback(
+    (updater: (prev: ActiveIndicator[]) => ActiveIndicator[], targetPaneId?: string) => {
+      const pid = targetPaneId ?? activePane.id;
+      setPanes((prevPanes) =>
+        prevPanes.map((p) => {
+          if (!syncOptions.indicators && p.id !== pid) return p;
+          const nextIndicators = updater(p.activeIndicators);
+          if (p.id === pid) {
+            return { ...p, activeIndicators: nextIndicators };
+          }
+          // When synced, recalculate Pine indicators against each pane's own interval/candles if needed
+          const paneCandles = candlesByPaneRef.current.get(p.id);
+          if (paneCandles && paneCandles.length > 0) {
+            return {
+              ...p,
+              activeIndicators: recalculateAllIndicators(
+                nextIndicators,
+                paneCandles,
+                p.interval
+              ),
+            };
+          }
+          return {
+            ...p,
+            activeIndicators: stripComputedIndicatorData(nextIndicators),
+          };
+        })
+      );
+    },
+    [activePane.id, syncOptions.indicators]
+  );
+
+  const handleSelectLayout = useCallback(
+    (nextLayoutId: string) => {
+      const preset = getLayoutPreset(nextLayoutId);
+      setLayoutId(nextLayoutId);
+      setPanes((prev) => {
+        if (prev.length >= preset.count) {
+          const sliced = prev.slice(0, preset.count);
+          if (!sliced.some((p) => p.id === activePane.id)) {
+            setActivePaneId(sliced[0].id);
+          }
+          return sliced;
+        }
+        const next = [...prev];
+        for (let i = prev.length; i < preset.count; i++) {
+          const sym = syncOptions.symbol
+            ? activePane.symbol
+            : watchlist[i % watchlist.length] || DEFAULT_WATCHLIST[i % DEFAULT_WATCHLIST.length];
+          next.push({
+            id: `pane_${i}_${Date.now()}`,
+            symbol: sym,
+            interval: activePane.interval,
+            chartType: activePane.chartType,
+            activeIndicators: stripComputedIndicatorData(activePane.activeIndicators).map(
+              (ind) => ({
+                ...ind,
+                instanceId: syncOptions.indicators
+                  ? ind.instanceId
+                  : `${ind.defId}_${Date.now()}_${i}`,
+              })
+            ),
+          });
+        }
+        return next;
+      });
+    },
+    [activePane, syncOptions.symbol, syncOptions.indicators, watchlist]
+  );
+
+  const handleToggleSync = useCallback(
+    (key: keyof LayoutSyncOptions) => {
+      setSyncOptions((prev) => {
+        const nextVal = !prev[key];
+        const next = { ...prev, [key]: nextVal };
+        if (key === "symbol" && nextVal) {
+          setPanes((cur) =>
+            cur.map((p) =>
+              p.symbol === activePane.symbol
+                ? p
+                : {
+                    ...p,
+                    symbol: activePane.symbol,
+                    activeIndicators: stripComputedIndicatorData(p.activeIndicators),
+                  }
+            )
+          );
+        }
+        if (key === "interval" && nextVal) {
+          setPanes((cur) =>
+            cur.map((p) =>
+              p.interval === activePane.interval ? p : { ...p, interval: activePane.interval }
+            )
+          );
+        }
+        if (key === "indicators" && nextVal) {
+          const baseIndicators = stripComputedIndicatorData(activePane.activeIndicators);
+          setPanes((cur) =>
+            cur.map((p) => {
+              if (p.id === activePane.id) return p;
+              const paneCandles = candlesByPaneRef.current.get(p.id);
+              const cloned = baseIndicators.map((ind) => ({ ...ind }));
+              return {
+                ...p,
+                activeIndicators:
+                  paneCandles && paneCandles.length > 0
+                    ? recalculateAllIndicators(cloned, paneCandles, p.interval)
+                    : cloned,
+              };
+            })
+          );
+        }
+        if (key === "chartType" && nextVal) {
+          setPanes((cur) =>
+            cur.map((p) =>
+              p.chartType === activePane.chartType ? p : { ...p, chartType: activePane.chartType }
+            )
+          );
+        }
+        if (key === "crosshair" && !nextVal) {
+          setSyncedCrosshairTime(null);
+        }
+        if (key === "time" && !nextVal) {
+          setSyncedTimeRange(null);
+        }
+        return next;
+      });
+    },
+    [activePane.id, activePane.symbol, activePane.interval, activePane.activeIndicators, activePane.chartType]
+  );
+
+  const handleSyncCrosshair = useCallback(
+    (sourcePaneId: string, time: number | null) => {
+      if (!syncOptions.crosshair) return;
+      setSyncedCrosshairTime({ sourcePaneId, time });
+    },
+    [syncOptions.crosshair]
+  );
+
+  const handleSyncTimeRange = useCallback(
+    (sourcePaneId: string, range: { from: number; to: number } | null) => {
+      if (!syncOptions.time || !range) return;
+      setSyncedTimeRange({ sourcePaneId, range });
+    },
+    [syncOptions.time]
+  );
+
+  // Load and persist drawings per symbol while keeping active indicators intact
+  const handleSymbolChange = useCallback(
+    (sym: string) => {
+      if (sym === symbol && !syncOptions.symbol) return;
+      setTicker(null);
+      setWatchlist((prev) => (prev.includes(sym) ? prev : [...prev, sym]));
+      setDrawingsBySymbol((prev) =>
+        prev[sym]
+          ? prev
+          : {
+              ...prev,
+              [sym]: loadStored<ChartDrawing[]>(`cryptoChart_drawings_${sym}`, []),
+            }
+      );
+      setPanes((prevPanes) =>
+        prevPanes.map((p) => {
+          const shouldUpdate = syncOptions.symbol || p.id === activePane.id;
+          if (!shouldUpdate || p.symbol === sym) return p;
+          const hasPine = p.activeIndicators.some(
+            (ind) => hydrateIndicatorScript(ind).pineScript
+          );
+          return {
+            ...p,
+            symbol: sym,
+            activeIndicators: hasPine
+              ? stripComputedIndicatorData(p.activeIndicators)
+              : p.activeIndicators,
+          };
+        })
+      );
+    },
+    [symbol, syncOptions.symbol, activePane.id]
+  );
+
+  const handleRemoveFromWatchlist = useCallback((sym: string) => {
+    setWatchlist((prev) => prev.filter((s) => s !== sym));
+  }, []);
+
+  const candlesByPaneRef = useRef<Map<string, Candle[]>>(new Map());
+
+  const handleCandlesUpdateForPane = useCallback(
+    (paneId: string, paneInterval: Interval, newCandles: Candle[]) => {
+      candlesByPaneRef.current.set(paneId, newCandles);
+      if (paneId === activePane.id) {
+        setCandles(newCandles);
+      }
+      setPanes((prevPanes) =>
+        prevPanes.map((p) => {
+          if (p.id !== paneId) return p;
+          const hasPine = p.activeIndicators.some(
+            (ind) => hydrateIndicatorScript(ind).pineScript
+          );
+          if (!hasPine) return p;
+          return {
+            ...p,
+            activeIndicators: recalculateAllIndicators(
+              p.activeIndicators,
+              newCandles,
+              paneInterval
+            ),
+          };
+        })
+      );
+    },
+    [activePane.id]
+  );
+
+  const handleIntervalChange = useCallback(
+    (newInterval: Interval) => {
+      setPanes((prevPanes) =>
+        prevPanes.map((p) => {
+          const shouldUpdate = syncOptions.interval || p.id === activePane.id;
+          if (!shouldUpdate) return p;
+          if (p.id === activePane.id && candles.length > 0) {
+            const hasPine = p.activeIndicators.some(
+              (ind) => hydrateIndicatorScript(ind).pineScript
+            );
+            return {
+              ...p,
+              interval: newInterval,
+              activeIndicators: hasPine
+                ? recalculateAllIndicators(p.activeIndicators, candles, newInterval)
+                : p.activeIndicators,
+            };
+          }
+          return { ...p, interval: newInterval };
+        })
+      );
+    },
+    [syncOptions.interval, activePane.id, candles]
+  );
+
+  const handleChartTypeChange = useCallback(
+    (nextType: ChartType) => {
+      setPanes((prevPanes) =>
+        prevPanes.map((p) =>
+          p.id === activePane.id || syncOptions.chartType
+            ? { ...p, chartType: nextType }
+            : p
+        )
+      );
+    },
+    [activePane.id, syncOptions.chartType]
+  );
+
+  const handleAddIndicator = useCallback((def: IndicatorDefinition) => {
+    let pineData: Partial<ActiveIndicator> = {};
+    if (def.pineScript && candles.length > 0) {
+      try {
+        const res = executePineScript(def.pineScript, candles, {
+          timeframe: interval,
+        });
+        if (res.success) {
+          pineData = {
+            customPlots: res.plots,
+            customHLines: res.hlines,
+            customMarkers: res.markers,
+            customFills: res.fills,
+            customBarColors: res.barColors,
+            customBgColors: res.bgColors,
+            customAlerts: res.alerts,
+            inputDefs: res.inputs,
+            diagnostics: res.diagnostics,
+          };
+        }
+      } catch {
+        /* fallback to def */
+      }
+    }
+
+    const newInstance: ActiveIndicator = {
+      instanceId: `${def.id}_${Date.now()}`,
+      defId: def.id,
+      name: def.name,
+      shortName: def.shortName,
+      category: def.category,
+      visible: true,
+      params: { ...def.params },
+      colors: { ...def.colors },
+      pineScript: def.pineScript,
+      ...pineData,
+    };
+    setActiveIndicators((prev) => [...prev, newInstance]);
+  }, [candles, interval, setActiveIndicators]);
+
+  const handleAddCustomPineIndicator = useCallback((customInd: ActiveIndicator) => {
+    setActiveIndicators((prev) => [...prev, customInd]);
+  }, [setActiveIndicators]);
+
+  const handleUpdateIndicator = useCallback((updated: ActiveIndicator) => {
+    setActiveIndicators((prev) =>
+      prev.map((ind) => (ind.instanceId === updated.instanceId ? updated : ind))
+    );
+  }, [setActiveIndicators]);
+
+  const handleOpenInPineEditor = useCallback((code: string, name: string) => {
+    localStorage.setItem("cryptoChart_pineScript_code", code);
+    localStorage.setItem("cryptoChart_pineScript_name", name);
+    window.dispatchEvent(
+      new CustomEvent("cryptoChart_load_pine_script", {
+        detail: { code, name },
+      })
+    );
+    setPineEditorOpen(true);
+  }, []);
+
+  const handleRemoveIndicator = useCallback((instanceId: string) => {
+    setActiveIndicators((prev) => prev.filter((i) => i.instanceId !== instanceId));
+  }, [setActiveIndicators]);
+
+  const handleToggleIndicatorAlert = useCallback(
+    (instanceId: string, alertId: string, enabled: boolean) => {
+      setActiveIndicators((prev) =>
+        prev.map((ind) => {
+          if (ind.instanceId !== instanceId) return ind;
+          return {
+            ...ind,
+            customAlerts: ind.customAlerts?.map((a) =>
+              a.id === alertId ? { ...a, enabled } : a
+            ),
+          };
+        })
+      );
+    },
+    [setActiveIndicators]
+  );
+
+  // Drawing handlers
+  const handleAddDrawing = useCallback(
+    (newDrawing: ChartDrawing, targetSymbol?: string) => {
+      const sym = targetSymbol ?? symbol;
+      setDrawingsBySymbol((prev) => {
+        const existing =
+          prev[sym] ?? loadStored<ChartDrawing[]>(`cryptoChart_drawings_${sym}`, []);
+        return { ...prev, [sym]: [...existing, newDrawing] };
+      });
+    },
+    [symbol]
+  );
+
+  const handleClearDrawings = useCallback(() => {
+    setDrawingsBySymbol((prev) => ({ ...prev, [symbol]: [] }));
+    setActiveDrawingTool("cursor");
+  }, [symbol]);
+
+  const handleFinishDrawingTool = useCallback(() => {
+    // Return to cursor mode after drawing a tool
+    setActiveDrawingTool("cursor");
+  }, []);
+
+  // ── Layout ───────────────────────────────────────────────────────
+  return (
+    <div className={`app-layout ${showWatchlist ? "" : "watchlist-collapsed"}`}>
+      <TopToolbar
+        symbol={symbol}
+        interval={interval}
+        chartType={chartType}
+        ticker={ticker}
+        showWatchlist={showWatchlist}
+        activeIndicatorsCount={activeIndicators.length}
+        layoutId={layoutId}
+        syncOptions={syncOptions}
+        currentUser={currentUser}
+        onOpenUsers={currentUser.role === "SUPER_ADMIN" ? onOpenUsers : undefined}
+        onLogout={onLogout}
+        onSelectLayout={handleSelectLayout}
+        onToggleSync={handleToggleSync}
+        onIntervalChange={handleIntervalChange}
+        onChartTypeChange={handleChartTypeChange}
+        onOpenIndicators={() => setIndicatorModalOpen(true)}
+        onOpenSettings={() => setSettingsModalOpen(true)}
+        onOpenPineEditor={() => setPineEditorOpen((v) => !v)}
+        onOpenTelegram={() => setTelegramModalOpen(true)}
+        onSearchOpen={() => setSearchOpen(true)}
+        onToggleWatchlist={() => setShowWatchlist((v) => !v)}
+      />
+
+      {showWatchlist && (
+        <Watchlist
+          activeSymbol={symbol}
+          watchlist={watchlist}
+          onSelectSymbol={handleSymbolChange}
+          onRemoveSymbol={handleRemoveFromWatchlist}
+          onAddSymbol={() => setSearchOpen(true)}
+        />
+      )}
+
+      {/* Left Drawing Toolbar */}
+      <DrawingToolbar
+        activeTool={activeDrawingTool}
+        drawingsCount={drawings.length}
+        onSelectTool={setActiveDrawingTool}
+        onClearDrawings={handleClearDrawings}
+      />
+
+      {/* Main Chart Grid (Single or Multi-Chart Layout) */}
+      <div className="chart-and-bottom-wrapper">
+        <div
+          className={`multi-chart-grid ${panes.length > 1 ? "is-multi" : ""}`}
+          style={{
+            gridTemplateColumns: `repeat(${activePreset.cols}, minmax(0, 1fr))`,
+            gridTemplateRows: `repeat(${activePreset.rows}, minmax(0, 1fr))`,
+          }}
+        >
+          {panes.map((pane, idx) => {
+            const cell = activePreset.cells[idx] ?? {
+              colStart: 1,
+              colSpan: 1,
+              rowStart: 1,
+              rowSpan: 1,
+            };
+            const paneDrawings =
+              drawingsBySymbol[pane.symbol] ??
+              loadStored<ChartDrawing[]>(`cryptoChart_drawings_${pane.symbol}`, []);
+
+            return (
+              <div
+                key={pane.id}
+                className="multi-chart-cell-wrapper"
+                style={{
+                  gridColumn: `${cell.colStart} / span ${cell.colSpan}`,
+                  gridRow: `${cell.rowStart} / span ${cell.rowSpan}`,
+                }}
+              >
+                <MainChart
+                  paneId={pane.id}
+                  isActivePane={pane.id === activePane.id}
+                  isMultiPane={panes.length > 1}
+                  onSelectPane={() => setActivePaneId(pane.id)}
+                  onSyncCrosshair={syncOptions.crosshair ? handleSyncCrosshair : undefined}
+                  syncedCrosshairTime={syncOptions.crosshair ? syncedCrosshairTime : null}
+                  onSyncTimeRange={syncOptions.time ? handleSyncTimeRange : undefined}
+                  syncedTimeRange={syncOptions.time ? syncedTimeRange : null}
+                  symbol={pane.symbol}
+                  interval={pane.interval}
+                  chartType={pane.chartType}
+                  settings={settings}
+                  activeIndicators={pane.activeIndicators}
+                  activeTool={pane.id === activePane.id ? activeDrawingTool : "cursor"}
+                  drawings={paneDrawings}
+                  onCandlesUpdate={(c) =>
+                    handleCandlesUpdateForPane(pane.id, pane.interval, c)
+                  }
+                  onAddDrawing={(d) => handleAddDrawing(d, pane.symbol)}
+                  onFinishDrawingTool={handleFinishDrawingTool}
+                  onToggleIndicatorVisibility={(instId) =>
+                    setActiveIndicators(
+                      (prev) =>
+                        prev.map((i) =>
+                          i.instanceId === instId ? { ...i, visible: !i.visible } : i
+                        ),
+                      pane.id
+                    )
+                  }
+                  onRemoveIndicator={(instId) =>
+                    setActiveIndicators(
+                      (prev) => prev.filter((i) => i.instanceId !== instId),
+                      pane.id
+                    )
+                  }
+                  onEditIndicator={(ind) => {
+                    setActivePaneId(pane.id);
+                    setEditingIndicator(ind);
+                  }}
+                />
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Bottom Dock Bar like TradingView */}
+        <div className="bottom-dock-bar">
+          <button
+            type="button"
+            className={`bottom-dock-tab ${pineEditorOpen ? "active" : ""}`}
+            onClick={() => setPineEditorOpen((prev) => !prev)}
+            title="Toggle Pine Editor"
+          >
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+            >
+              <polyline points="16 18 22 12 16 6" />
+              <polyline points="8 6 2 12 8 18" />
+            </svg>
+            <span>Pine Editor</span>
+          </button>
+          <div className="bottom-dock-tab disabled" title="Strategy Tester (Coming Soon)">
+            Strategy Tester
+          </div>
+          <div className="bottom-dock-tab disabled" title="Trading Panel (Coming Soon)">
+            Trading Panel
+          </div>
+        </div>
+
+        {/* Pine Editor Panel */}
+        <PineEditor
+          open={pineEditorOpen}
+          candles={candles}
+          interval={interval}
+          onClose={() => setPineEditorOpen(false)}
+          onAddIndicator={handleAddCustomPineIndicator}
+        />
+      </div>
+
+      <SymbolSearch
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onSelect={handleSymbolChange}
+      />
+
+      <IndicatorModal
+        open={indicatorModalOpen}
+        activeIndicators={activeIndicators}
+        onClose={() => setIndicatorModalOpen(false)}
+        onAddIndicator={handleAddIndicator}
+        onRemoveIndicator={handleRemoveIndicator}
+        onEditIndicator={(ind) => {
+          setIndicatorModalOpen(false);
+          setEditingIndicator(ind);
+        }}
+      />
+
+      <IndicatorSettingsModal
+        open={editingIndicator !== null}
+        indicator={editingIndicator}
+        candles={candles}
+        interval={interval}
+        onClose={() => setEditingIndicator(null)}
+        onSave={handleUpdateIndicator}
+        onOpenInPineEditor={handleOpenInPineEditor}
+      />
+
+      <SettingsModal
+        open={settingsModalOpen}
+        settings={settings}
+        indicators={activeIndicators}
+        onToggleIndicatorAlert={handleToggleIndicatorAlert}
+        onClose={() => setSettingsModalOpen(false)}
+        onApply={setSettings}
+      />
+
+      <TelegramSettingsModal
+        open={telegramModalOpen}
+        onClose={() => setTelegramModalOpen(false)}
+      />
+
+      {currentUser.role === "SUPER_ADMIN" && (
+        <UserManagementModal
+          open={usersModalOpen}
+          currentUser={currentUser}
+          onClose={onCloseUsers}
+        />
+      )}
+    </div>
+  );
+}
