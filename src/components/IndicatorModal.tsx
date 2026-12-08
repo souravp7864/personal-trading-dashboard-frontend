@@ -9,6 +9,8 @@ interface IndicatorModalProps {
   currentUser: AuthUser;
   savedScripts: SavedPineScript[];
   activeIndicators: ActiveIndicator[];
+  favorites: string[];
+  onToggleFavorite: (defId: string) => void;
   onClose: () => void;
   onAddIndicator: (def: IndicatorDefinition) => void;
   onRemoveIndicator: (instanceId: string) => void;
@@ -22,6 +24,8 @@ export default function IndicatorModal({
   currentUser,
   savedScripts,
   activeIndicators,
+  favorites,
+  onToggleFavorite,
   onClose,
   onAddIndicator,
   onRemoveIndicator,
@@ -32,25 +36,10 @@ export default function IndicatorModal({
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("Technicals");
   const [filterPill, setFilterPill] = useState("Indicators");
-  const favStorageKey = `cryptoChart_favoriteIndicators_${currentUser.id}`;
-  const [favorites, setFavorites] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(`cryptoChart_favoriteIndicators_${currentUser.id}`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
   const inputRef = useRef<HTMLInputElement>(null);
 
   const toggleFavorite = (defId: string) => {
-    setFavorites((prev) => {
-      const next = prev.includes(defId)
-        ? prev.filter((id) => id !== defId)
-        : [...prev, defId];
-      localStorage.setItem(favStorageKey, JSON.stringify(next));
-      return next;
-    });
+    onToggleFavorite(defId);
   };
 
   useEffect(() => {

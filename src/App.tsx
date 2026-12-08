@@ -32,6 +32,7 @@ import {
   deletePineScript,
   type SavedPineScript,
 } from "./services/pineScriptsApi";
+import { fetchWorkspace, saveWorkspace } from "./services/workspaceApi";
 import { useSignalNotificationMonitor } from "./features/telegram/useSignalNotificationMonitor";
 import {
   type ChartSettings,
@@ -294,8 +295,109 @@ function AuthenticatedDashboard({
   });
   const [ticker, setTicker] = useState<Ticker24h | null>(null);
   const [savedScripts, setSavedScripts] = useState<SavedPineScript[]>([]);
+  const [favorites, setFavorites] = useState<string[]>(() =>
+    loadStored<string[]>(`cryptoChart_favoriteIndicators_${uid}`, [])
+  );
+  const [workspaceReady, setWorkspaceReady] = useState(false);
+  const skipNextDbSaveRef = useRef(false);
   const [showWatchlist, setShowWatchlist] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth > 768 : true
+  );
+
+  // Hydrate workspace (settings, indicators, watchlist, layout, drawings, favorites) from database
+  useEffect(() => {
+    let cancelled = false;
+    fetchWorkspace()
+      .then((ws) => {
+        if (cancelled) return;
+        const hasRemote =
+          Boolean(ws.watchlist) ||
+          Boolean(ws.panes && ws.panes.length > 0) ||
+          Boolean(ws.settings) ||
+          Boolean(ws.layoutId) ||
+          Boolean(ws.drawingsBySymbol) ||
+          Boolean(ws.favorites);
+
+        if (hasRemote) {
+          skipNextDbSaveRef.current = true;
+          if (ws.watchlist && ws.watchlist.length > 0) setWatchlist(ws.watchlist);
+          if (ws.layoutId) setLayoutId(ws.layoutId);
+          if (ws.syncOptions) setSyncOptions({ ...DEFAULT_LAYOUT_SYNC, ...ws.syncOptions });
+          if (ws.panes && ws.panes.length > 0) {
+            setPanes(
+              ws.panes.map((p) => ({
+                ...p,
+                activeIndicators: (p.activeIndicators || []).map(hydrateIndicatorScript),
+              }))
+            );
+          }
+          if (ws.settings) {
+            setSettings((prev) => ({ ...prev, ...ws.settings }));
+          }
+          if (ws.drawingsBySymbol) {
+            setDrawingsBySymbol(ws.drawingsBySymbol);
+          }
+          if (ws.favorites) {
+            setFavorites(ws.favorites);
+          }
+        }
+        setWorkspaceReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) setWorkspaceReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [uid]);
+
+  // Debounced sync of workspace & settings to PostgreSQL so every device gets the same setup
+  useEffect(() => {
+    if (!workspaceReady) return;
+    if (skipNextDbSaveRef.current) {
+      skipNextDbSaveRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const compactPanes = panes.map((p) => ({
+        ...p,
+        activeIndicators: stripComputedIndicatorData(p.activeIndicators),
+      }));
+      saveWorkspace({
+        watchlist,
+        layoutId,
+        syncOptions,
+        panes: compactPanes,
+        settings,
+        drawingsBySymbol,
+        favorites,
+      }).catch(() => {
+        /* keep local cache if offline */
+      });
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [
+    workspaceReady,
+    watchlist,
+    layoutId,
+    syncOptions,
+    panes,
+    settings,
+    drawingsBySymbol,
+    favorites,
+  ]);
+
+  const handleToggleFavorite = useCallback(
+    (defId: string) => {
+      setFavorites((prev) => {
+        const next = prev.includes(defId)
+          ? prev.filter((id) => id !== defId)
+          : [...prev, defId];
+        localStorage.setItem(`cryptoChart_favoriteIndicators_${uid}`, JSON.stringify(next));
+        return next;
+      });
+    },
+    [uid]
   );
 
   useEffect(() => {
@@ -933,6 +1035,8 @@ function AuthenticatedDashboard({
         currentUser={currentUser}
         savedScripts={savedScripts}
         activeIndicators={activeIndicators}
+        favorites={favorites}
+        onToggleFavorite={handleToggleFavorite}
         onClose={() => setIndicatorModalOpen(false)}
         onAddIndicator={handleAddIndicator}
         onRemoveIndicator={handleRemoveIndicator}
