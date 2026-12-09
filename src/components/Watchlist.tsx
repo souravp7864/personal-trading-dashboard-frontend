@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo } from "react";
-import { splitTradingPair, type Ticker24h } from "../types/market";
+import { splitTradingPair, type MarketMode, type Ticker24h } from "../types/market";
 import { fetchTicker24h } from "../services/marketApi";
 
 interface WatchlistProps {
+  marketMode: MarketMode;
   activeSymbol: string;
   watchlist: string[];
   onSelectSymbol: (symbol: string) => void;
@@ -10,22 +11,47 @@ interface WatchlistProps {
   onAddSymbol: () => void;
 }
 
-type SymbolCategory = "COMMODITIES" | "FOREX" | "CRYPTO";
+type SymbolCategory =
+  | "INDICES"
+  | "FUTURES"
+  | "NSE_STOCKS"
+  | "BSE_STOCKS"
+  | "COMMODITIES"
+  | "FOREX"
+  | "CRYPTO";
 
+const INDIAN_INDEX_SYMBOLS = new Set([
+  "^NSEI",
+  "^NSEBANK",
+  "^BSESN",
+  "^CNXIT",
+  "^CRSLDX",
+  "NIFTY_FIN_SERVICE.NS",
+  "NIFTY_MIDCAP_100.NS",
+]);
 const COMMODITY_SYMBOLS = new Set(["GOLD", "XAUUSD", "SILVER", "XAGUSD", "XAUTUSD"]);
 const FIAT_CODES = new Set([
   "USD", "EUR", "GBP", "JPY", "INR", "AUD", "CAD", "CHF", "NZD", "CNH", "SGD", "HKD",
 ]);
 
 function getSymbolCategory(sym: string): SymbolCategory {
-  if (COMMODITY_SYMBOLS.has(sym)) return "COMMODITIES";
-  if (sym.length === 6 && FIAT_CODES.has(sym.slice(0, 3)) && FIAT_CODES.has(sym.slice(3, 6))) {
+  const upper = sym.toUpperCase();
+  if (INDIAN_INDEX_SYMBOLS.has(upper)) return "INDICES";
+  if (upper.endsWith("1!") || upper.endsWith("2!")) return "FUTURES";
+  if (upper.endsWith(".NS")) return "NSE_STOCKS";
+  if (upper.endsWith(".BO")) return "BSE_STOCKS";
+  if (COMMODITY_SYMBOLS.has(upper)) return "COMMODITIES";
+  if (upper.length === 6 && FIAT_CODES.has(upper.slice(0, 3)) && FIAT_CODES.has(upper.slice(3, 6))) {
     return "FOREX";
   }
   return "CRYPTO";
 }
 
 function getBadgeColor(sym: string, category: SymbolCategory): string {
+  if (category === "INDICES") return "#ff9800";
+  if (category === "FUTURES") return "#e91e63";
+  if (category === "NSE_STOCKS") return "#00897b";
+  if (category === "BSE_STOCKS") return "#8e24aa";
   if (sym.includes("GOLD") || sym.includes("XAU")) return "#f5b400";
   if (sym.includes("SILVER") || sym.includes("XAG")) return "#9aa0a6";
   if (category === "FOREX") return "#2962ff";
@@ -36,6 +62,7 @@ function getBadgeColor(sym: string, category: SymbolCategory): string {
 }
 
 export default function Watchlist({
+  marketMode,
   activeSymbol,
   watchlist,
   onSelectSymbol,
@@ -46,16 +73,21 @@ export default function Watchlist({
   const [filter, setFilter] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
-  // Fetch ticker data for every watchlist symbol, refresh every 10 s
+  // Fetch ticker data for every watchlist symbol + activeSymbol, refresh every 10 s
   useEffect(() => {
-    if (watchlist.length === 0) return;
+    const symbolsToFetch = Array.from(
+      new Set(activeSymbol ? [...watchlist, activeSymbol] : watchlist)
+    );
+    if (symbolsToFetch.length === 0) {
+      return;
+    }
 
     let cancelled = false;
 
     async function refresh() {
       const results: Record<string, Ticker24h> = {};
       await Promise.allSettled(
-        watchlist.map(async (sym) => {
+        symbolsToFetch.map(async (sym) => {
           try {
             const t = await fetchTicker24h(sym);
             results[sym] = t;
@@ -73,7 +105,7 @@ export default function Watchlist({
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [watchlist]);
+  }, [watchlist, activeSymbol]);
 
   const filtered = useMemo(
     () =>
@@ -84,18 +116,26 @@ export default function Watchlist({
   );
 
   const grouped = useMemo(() => {
-    const groups: { key: SymbolCategory; label: string; symbols: string[] }[] = [
-      { key: "COMMODITIES", label: "COMMODITIES", symbols: [] },
-      { key: "FOREX", label: "FOREX", symbols: [] },
-      { key: "CRYPTO", label: "CRYPTO", symbols: [] },
-    ];
+    const groups: { key: SymbolCategory; label: string; symbols: string[] }[] =
+      marketMode === "indian"
+        ? [
+            { key: "INDICES", label: "INDIAN INDICES", symbols: [] },
+            { key: "FUTURES", label: "NSE FUTURES (PROXY)", symbols: [] },
+            { key: "NSE_STOCKS", label: "NSE STOCKS", symbols: [] },
+            { key: "BSE_STOCKS", label: "BSE STOCKS", symbols: [] },
+          ]
+        : [
+            { key: "COMMODITIES", label: "COMMODITIES", symbols: [] },
+            { key: "FOREX", label: "FOREX", symbols: [] },
+            { key: "CRYPTO", label: "CRYPTO", symbols: [] },
+          ];
     for (const sym of filtered) {
       const cat = getSymbolCategory(sym);
       const target = groups.find((g) => g.key === cat);
       target?.symbols.push(sym);
     }
     return groups.filter((g) => g.symbols.length > 0);
-  }, [filtered]);
+  }, [filtered, marketMode]);
 
   const toggleGroup = (key: string) => {
     setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -110,7 +150,9 @@ export default function Watchlist({
     <div className="watchlist-panel">
       {/* Header */}
       <div className="watchlist-header">
-        <span className="watchlist-title">Watchlist</span>
+        <span className="watchlist-title">
+          {marketMode === "indian" ? "Indian Market" : "Crypto Watchlist"}
+        </span>
         <button
           className="watchlist-add-btn"
           onClick={onAddSymbol}
@@ -161,9 +203,13 @@ export default function Watchlist({
                   const badgeColor = getBadgeColor(sym, group.key);
                   const pairParts = splitTradingPair(sym);
                   const shortLabel =
-                    group.key === "CRYPTO" && pairParts.quote === "USDT"
+                    group.key === "INDICES" || group.key === "FUTURES"
                       ? pairParts.base
-                      : sym;
+                      : group.key === "NSE_STOCKS" || group.key === "BSE_STOCKS"
+                        ? pairParts.base
+                        : group.key === "CRYPTO" && pairParts.quote === "USDT"
+                          ? pairParts.base
+                          : sym;
 
                   return (
                     <div
@@ -255,11 +301,19 @@ export default function Watchlist({
             <div className="watchlist-details-symbol">{activeSymbol}</div>
             <div className="watchlist-details-sub">
               {activePair.quote ? `${activePair.base} / ${activePair.quote}` : activePair.base} •{" "}
-              {activeCategory === "COMMODITIES"
-                ? "Commodity"
-                : activeCategory === "FOREX"
-                  ? "Forex"
-                  : "Crypto"}
+              {activeCategory === "INDICES"
+                ? "Index"
+                : activeCategory === "FUTURES"
+                  ? "Futures (Underlying)"
+                  : activeCategory === "NSE_STOCKS"
+                    ? "NSE Equity"
+                    : activeCategory === "BSE_STOCKS"
+                      ? "BSE Equity"
+                      : activeCategory === "COMMODITIES"
+                        ? "Commodity"
+                        : activeCategory === "FOREX"
+                          ? "Forex"
+                          : "Crypto"}
             </div>
           </div>
         </div>
@@ -271,8 +325,21 @@ export default function Watchlist({
                 {formatPrice(activeTicker.lastPrice)}
               </span>
               <span className="watchlist-details-quote">
-                {activePair.quote || "USD"}
+                {activeTicker.currency || activePair.quote || "USD"}
               </span>
+              {activeTicker.dataStatus && (
+                <span
+                  className={`market-status-pill ${
+                    activeTicker.dataStatus === "REGULAR" ? "open" : ""
+                  }`}
+                >
+                  {activeTicker.dataStatus === "REGULAR"
+                    ? "Open"
+                    : activeTicker.dataStatus === "DELAYED"
+                      ? "Delayed"
+                      : "Closed"}
+                </span>
+              )}
             </div>
             <div
               className="watchlist-details-change"

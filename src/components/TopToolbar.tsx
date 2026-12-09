@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { splitTradingPair, type Interval, type Ticker24h } from "../types/market";
+import { splitTradingPair, type Interval, type MarketMode, type Ticker24h } from "../types/market";
 import type { ChartType } from "../types/chart";
 import type { LayoutSyncOptions } from "../types/layout";
 import type { AuthUser } from "../services/authApi";
@@ -8,6 +8,8 @@ import ChartTypeSelector from "./ChartTypeSelector";
 import LayoutSelector from "./LayoutSelector";
 
 interface TopToolbarProps {
+  marketMode: MarketMode;
+  onMarketModeChange: (mode: MarketMode) => void;
   symbol: string;
   interval: Interval;
   chartType: ChartType;
@@ -33,6 +35,8 @@ interface TopToolbarProps {
 }
 
 export default function TopToolbar({
+  marketMode,
+  onMarketModeChange,
   symbol,
   interval,
   chartType,
@@ -88,6 +92,26 @@ export default function TopToolbar({
         CryptoChart
       </div>
 
+      {/* Market Selector (Crypto vs Indian Stocks) */}
+      <div className="market-mode-switch" title="Switch market">
+        <button
+          type="button"
+          className={`market-mode-btn ${marketMode === "crypto" ? "active" : ""}`}
+          onClick={() => onMarketModeChange("crypto")}
+        >
+          Crypto
+        </button>
+        <button
+          type="button"
+          className={`market-mode-btn ${marketMode === "indian" ? "active" : ""}`}
+          onClick={() => onMarketModeChange("indian")}
+        >
+          Indian Stocks
+        </button>
+      </div>
+
+      <div className="toolbar-divider" />
+
       {/* Search button */}
       <button className="symbol-search-trigger" onClick={onSearchOpen} title="Search symbol">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -117,6 +141,24 @@ export default function TopToolbar({
                 {isPositive ? "+" : ""}
                 {formatPrice(change)} ({isPositive ? "+" : ""}
                 {changePct.toFixed(2)}%)
+              </span>
+            )}
+            {ticker?.dataStatus && (
+              <span
+                className={`market-status-pill ${
+                  ticker.dataStatus === "REGULAR" ? "open" : ""
+                }`}
+                title={
+                  ticker.lastUpdated
+                    ? `Last market update: ${new Date(ticker.lastUpdated).toLocaleString()}`
+                    : "Market status"
+                }
+              >
+                {ticker.dataStatus === "REGULAR"
+                  ? "Market Open"
+                  : ticker.dataStatus === "DELAYED"
+                    ? "Delayed"
+                    : "Market Closed"}
               </span>
             )}
           </>

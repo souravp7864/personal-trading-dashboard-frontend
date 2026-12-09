@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import type { Interval, Ticker24h } from "./types/market";
+import type { Interval, MarketMode, Ticker24h } from "./types/market";
 import type { ChartType, ActiveIndicator, IndicatorDefinition } from "./types/chart";
 import type { ChartDrawing, DrawingType } from "./types/drawing";
 import {
@@ -56,6 +56,18 @@ const LAYOUT_SYNC_KEY = "cryptoChart_layoutSync";
 const PANES_KEY = "cryptoChart_panes";
 
 const DEFAULT_WATCHLIST = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT"];
+const DEFAULT_INDIAN_WATCHLIST = [
+  "^NSEI",
+  "^NSEBANK",
+  "NIFTY1!",
+  "BANKNIFTY1!",
+  "RELIANCE.NS",
+  "TCS.NS",
+  "INFY.NS",
+  "HDFCBANK.NS",
+  "SBIN.NS",
+  "ICICIBANK.NS",
+];
 
 const DEFAULT_INDICATORS: ActiveIndicator[] = [
   {
@@ -250,6 +262,7 @@ function AuthenticatedDashboard({
   } | null>(null);
 
   const [activeDrawingTool, setActiveDrawingTool] = useState<DrawingType>("cursor");
+  const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
   const [drawingsBySymbol, setDrawingsBySymbol] = useState<Record<string, ChartDrawing[]>>(
     () => ({
       [panes[0]?.symbol || "BTCUSDT"]: loadStored<ChartDrawing[]>(
@@ -273,8 +286,25 @@ function AuthenticatedDashboard({
   const [telegramModalOpen, setTelegramModalOpen] = useState(false);
   const [candles, setCandles] = useState<Candle[]>([]);
 
+  const [marketMode, setMarketMode] = useState<MarketMode>(() =>
+    loadStored<MarketMode>(`cryptoChart_marketMode_${uid}`, "crypto")
+  );
   const [watchlist, setWatchlist] = useState<string[]>(() =>
     loadStored<string[]>(watchlistKey, DEFAULT_WATCHLIST)
+  );
+  const [indianWatchlist, setIndianWatchlist] = useState<string[]>(() =>
+    loadStored<string[]>(`cryptoChart_indianWatchlist_${uid}`, DEFAULT_INDIAN_WATCHLIST)
+  );
+  const activeWatchlist = marketMode === "indian" ? indianWatchlist : watchlist;
+  const setActiveWatchlist = useCallback(
+    (updater: string[] | ((prev: string[]) => string[])) => {
+      if (marketMode === "indian") {
+        setIndianWatchlist(updater);
+      } else {
+        setWatchlist(updater);
+      }
+    },
+    [marketMode]
   );
   const [settings, setSettings] = useState<ChartSettings>(() => {
     const fallback = loadDefaultSettingsTemplate();
@@ -311,7 +341,9 @@ function AuthenticatedDashboard({
       .then((ws) => {
         if (cancelled) return;
         const hasRemote =
+          Boolean(ws.marketMode) ||
           Boolean(ws.watchlist) ||
+          Boolean(ws.indianWatchlist) ||
           Boolean(ws.panes && ws.panes.length > 0) ||
           Boolean(ws.settings) ||
           Boolean(ws.layoutId) ||
@@ -320,15 +352,47 @@ function AuthenticatedDashboard({
 
         if (hasRemote) {
           skipNextDbSaveRef.current = true;
-          if (ws.watchlist && ws.watchlist.length > 0) setWatchlist(ws.watchlist);
+          if (ws.marketMode) setMarketMode(ws.marketMode);
+          if (Array.isArray(ws.watchlist)) setWatchlist(ws.watchlist);
+          if (Array.isArray(ws.indianWatchlist)) {
+            setIndianWatchlist(ws.indianWatchlist);
+          }
           if (ws.layoutId) setLayoutId(ws.layoutId);
           if (ws.syncOptions) setSyncOptions({ ...DEFAULT_LAYOUT_SYNC, ...ws.syncOptions });
           if (ws.panes && ws.panes.length > 0) {
+            const targetMode = ws.marketMode || "crypto";
+            const targetIndList =
+              Array.isArray(ws.indianWatchlist) && ws.indianWatchlist.length > 0
+                ? ws.indianWatchlist
+                : DEFAULT_INDIAN_WATCHLIST;
+            const targetCrypList =
+              Array.isArray(ws.watchlist) && ws.watchlist.length > 0
+                ? ws.watchlist
+                : DEFAULT_WATCHLIST;
+
             setPanes(
-              ws.panes.map((p) => ({
-                ...p,
-                activeIndicators: (p.activeIndicators || []).map(hydrateIndicatorScript),
-              }))
+              ws.panes.map((p) => {
+                const isInd =
+                  p.symbol.endsWith(".NS") ||
+                  p.symbol.endsWith(".BO") ||
+                  p.symbol.endsWith("1!") ||
+                  p.symbol.endsWith("2!") ||
+                  p.symbol.startsWith("^NSE") ||
+                  p.symbol.startsWith("^BSE") ||
+                  p.symbol.startsWith("^CNX") ||
+                  p.symbol === "^CRSLDX";
+                let resolvedSym = p.symbol;
+                if (targetMode === "indian" && !isInd) {
+                  resolvedSym = targetIndList[0] || "^NSEI";
+                } else if (targetMode === "crypto" && isInd) {
+                  resolvedSym = targetCrypList[0] || "BTCUSDT";
+                }
+                return {
+                  ...p,
+                  symbol: resolvedSym,
+                  activeIndicators: (p.activeIndicators || []).map(hydrateIndicatorScript),
+                };
+              })
             );
           }
           if (ws.settings) {
@@ -364,7 +428,9 @@ function AuthenticatedDashboard({
         activeIndicators: stripComputedIndicatorData(p.activeIndicators),
       }));
       saveWorkspace({
+        marketMode,
         watchlist,
+        indianWatchlist,
         layoutId,
         syncOptions,
         panes: compactPanes,
@@ -378,7 +444,9 @@ function AuthenticatedDashboard({
     return () => window.clearTimeout(timer);
   }, [
     workspaceReady,
+    marketMode,
     watchlist,
+    indianWatchlist,
     layoutId,
     syncOptions,
     panes,
@@ -432,8 +500,19 @@ function AuthenticatedDashboard({
 
   // ── Persist states (scoped per user) ─────────────────────────────
   useEffect(() => {
+    localStorage.setItem(`cryptoChart_marketMode_${uid}`, JSON.stringify(marketMode));
+  }, [marketMode, uid]);
+
+  useEffect(() => {
     localStorage.setItem(watchlistKey, JSON.stringify(watchlist));
   }, [watchlist, watchlistKey]);
+
+  useEffect(() => {
+    localStorage.setItem(
+      `cryptoChart_indianWatchlist_${uid}`,
+      JSON.stringify(indianWatchlist)
+    );
+  }, [indianWatchlist, uid]);
 
   useEffect(() => {
     localStorage.setItem(layoutIdKey, JSON.stringify(layoutId));
@@ -644,7 +723,7 @@ function AuthenticatedDashboard({
       if (typeof window !== "undefined" && window.innerWidth <= 768) {
         setShowWatchlist(false);
       }
-      setWatchlist((prev) => (prev.includes(sym) ? prev : [...prev, sym]));
+      setActiveWatchlist((prev) => (prev.includes(sym) ? prev : [...prev, sym]));
       setDrawingsBySymbol((prev) =>
         prev[sym]
           ? prev
@@ -670,12 +749,37 @@ function AuthenticatedDashboard({
         })
       );
     },
-    [symbol, syncOptions.symbol, activePane.id, drawingsKey]
+    [symbol, syncOptions.symbol, activePane.id, drawingsKey, setActiveWatchlist]
   );
 
-  const handleRemoveFromWatchlist = useCallback((sym: string) => {
-    setWatchlist((prev) => prev.filter((s) => s !== sym));
-  }, []);
+  const handleMarketModeChange = useCallback(
+    (nextMode: MarketMode) => {
+      if (nextMode === marketMode) return;
+      setMarketMode(nextMode);
+      const isIndSym =
+        symbol.endsWith(".NS") ||
+        symbol.endsWith(".BO") ||
+        symbol.endsWith("1!") ||
+        symbol.endsWith("2!") ||
+        symbol.startsWith("^NSE") ||
+        symbol.startsWith("^BSE") ||
+        symbol.startsWith("^CNX") ||
+        symbol === "^CRSLDX";
+      if (nextMode === "indian" && !isIndSym) {
+        handleSymbolChange(indianWatchlist[0] || "^NSEI");
+      } else if (nextMode === "crypto" && isIndSym) {
+        handleSymbolChange(watchlist[0] || "BTCUSDT");
+      }
+    },
+    [marketMode, symbol, indianWatchlist, watchlist, handleSymbolChange]
+  );
+
+  const handleRemoveFromWatchlist = useCallback(
+    (sym: string) => {
+      setActiveWatchlist((prev) => prev.filter((s) => s !== sym));
+    },
+    [setActiveWatchlist]
+  );
 
   const candlesByPaneRef = useRef<Map<string, Candle[]>>(new Map());
 
@@ -842,8 +946,37 @@ function AuthenticatedDashboard({
     [symbol, drawingsKey]
   );
 
+  const handleUpdateDrawing = useCallback(
+    (updated: ChartDrawing, targetSymbol?: string) => {
+      const sym = targetSymbol ?? symbol;
+      setDrawingsBySymbol((prev) => {
+        const existing =
+          prev[sym] ?? loadStored<ChartDrawing[]>(drawingsKey(sym), []);
+        return {
+          ...prev,
+          [sym]: existing.map((d) => (d.id === updated.id ? updated : d)),
+        };
+      });
+    },
+    [symbol, drawingsKey]
+  );
+
+  const handleDeleteDrawing = useCallback(
+    (drawingId: string, targetSymbol?: string) => {
+      const sym = targetSymbol ?? symbol;
+      setDrawingsBySymbol((prev) => {
+        const existing =
+          prev[sym] ?? loadStored<ChartDrawing[]>(drawingsKey(sym), []);
+        return { ...prev, [sym]: existing.filter((d) => d.id !== drawingId) };
+      });
+      setSelectedDrawingId((prev) => (prev === drawingId ? null : prev));
+    },
+    [symbol, drawingsKey]
+  );
+
   const handleClearDrawings = useCallback(() => {
     setDrawingsBySymbol((prev) => ({ ...prev, [symbol]: [] }));
+    setSelectedDrawingId(null);
     setActiveDrawingTool("cursor");
   }, [symbol]);
 
@@ -856,6 +989,8 @@ function AuthenticatedDashboard({
   return (
     <div className={`app-layout ${showWatchlist ? "" : "watchlist-collapsed"}`}>
       <TopToolbar
+        marketMode={marketMode}
+        onMarketModeChange={handleMarketModeChange}
         symbol={symbol}
         interval={interval}
         chartType={chartType}
@@ -884,7 +1019,13 @@ function AuthenticatedDashboard({
       <DrawingToolbar
         activeTool={activeDrawingTool}
         drawingsCount={drawings.length}
+        hasSelectedDrawing={selectedDrawingId !== null}
         onSelectTool={setActiveDrawingTool}
+        onDeleteSelected={() => {
+          if (selectedDrawingId) {
+            handleDeleteDrawing(selectedDrawingId);
+          }
+        }}
         onClearDrawings={handleClearDrawings}
       />
 
@@ -937,6 +1078,10 @@ function AuthenticatedDashboard({
                     handleCandlesUpdateForPane(pane.id, pane.interval, c)
                   }
                   onAddDrawing={(d) => handleAddDrawing(d, pane.symbol)}
+                  selectedDrawingId={pane.id === activePane.id ? selectedDrawingId : null}
+                  onSelectDrawing={setSelectedDrawingId}
+                  onUpdateDrawing={(d) => handleUpdateDrawing(d, pane.symbol)}
+                  onDeleteDrawing={(id) => handleDeleteDrawing(id, pane.symbol)}
                   onFinishDrawingTool={handleFinishDrawingTool}
                   onToggleIndicatorVisibility={(instId) =>
                     setActiveIndicators(
@@ -1015,8 +1160,9 @@ function AuthenticatedDashboard({
             onClick={() => setShowWatchlist(false)}
           />
           <Watchlist
+            marketMode={marketMode}
             activeSymbol={symbol}
-            watchlist={watchlist}
+            watchlist={activeWatchlist}
             onSelectSymbol={handleSymbolChange}
             onRemoveSymbol={handleRemoveFromWatchlist}
             onAddSymbol={() => setSearchOpen(true)}
@@ -1026,6 +1172,7 @@ function AuthenticatedDashboard({
 
       <SymbolSearch
         open={searchOpen}
+        marketMode={marketMode}
         onClose={() => setSearchOpen(false)}
         onSelect={handleSymbolChange}
       />

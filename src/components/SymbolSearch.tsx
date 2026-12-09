@@ -1,24 +1,50 @@
 import { useState, useEffect, useRef } from "react";
-import type { SymbolInfo } from "../types/market";
+import type { IndianExchangeFilter, MarketMode, SymbolInfo } from "../types/market";
 import { fetchSymbols } from "../services/marketApi";
+import { fetchIndianSymbols, type IndianSymbolResult } from "../services/indianMarketApi";
 
 interface SymbolSearchProps {
   open: boolean;
+  marketMode: MarketMode;
   onClose: () => void;
   onSelect: (symbol: string) => void;
 }
 
-export default function SymbolSearch({ open, onClose, onSelect }: SymbolSearchProps) {
+export default function SymbolSearch({
+  open,
+  marketMode,
+  onClose,
+  onSelect,
+}: SymbolSearchProps) {
   const [symbols, setSymbols] = useState<SymbolInfo[]>([]);
+  const [indianSymbols, setIndianSymbols] = useState<IndianSymbolResult[]>([]);
+  const [exchangeFilter, setExchangeFilter] = useState<IndianExchangeFilter>("ALL");
   const [search, setSearch] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Load the full symbol list once
+  // Load crypto symbol list once
   useEffect(() => {
     fetchSymbols()
       .then(setSymbols)
       .catch((err) => console.error("Failed to load symbols:", err));
   }, []);
+
+  // Load Indian symbols dynamically when Indian Stocks mode is active
+  useEffect(() => {
+    if (!open || marketMode !== "indian") return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      fetchIndianSymbols(search, exchangeFilter)
+        .then((list) => {
+          if (!cancelled) setIndianSymbols(list);
+        })
+        .catch((err) => console.error("Failed to load Indian symbols:", err));
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, marketMode, search, exchangeFilter]);
 
   // Focus and reset when opened
   useEffect(() => {
@@ -35,7 +61,8 @@ export default function SymbolSearch({ open, onClose, onSelect }: SymbolSearchPr
 
   const rawQuery = search.trim().toUpperCase();
   const normalizedQuery = rawQuery.replace(/[^A-Z0-9]/g, "");
-  const filtered = symbols
+
+  const filteredCrypto = symbols
     .filter(
       (s) =>
         s.symbol.includes(normalizedQuery) ||
@@ -54,8 +81,8 @@ export default function SymbolSearch({ open, onClose, onSelect }: SymbolSearchPr
     })
     .slice(0, 80);
 
-  function handleSelect(sym: SymbolInfo) {
-    onSelect(sym.symbol);
+  function handleSelect(sym: string) {
+    onSelect(sym);
     onClose();
   }
 
@@ -65,40 +92,91 @@ export default function SymbolSearch({ open, onClose, onSelect }: SymbolSearchPr
         className="symbol-search-panel"
         onClick={(e) => e.stopPropagation()}
       >
+        {marketMode === "indian" && (
+          <div className="symbol-exchange-tabs">
+            {(["ALL", "NSE", "BSE", "FUTURES"] as IndianExchangeFilter[]).map((ex) => (
+              <button
+                key={ex}
+                type="button"
+                className={`symbol-exchange-tab ${exchangeFilter === ex ? "active" : ""}`}
+                onClick={() => setExchangeFilter(ex)}
+              >
+                {ex === "ALL" ? "All" : ex === "FUTURES" ? "Futures" : ex}
+              </button>
+            ))}
+          </div>
+        )}
+
         <input
           ref={inputRef}
           className="symbol-search-input"
-          placeholder="Search pair (e.g. BTCUSDT, ETHBTC, EURUSDT)"
+          placeholder={
+            marketMode === "indian"
+              ? "Search Indian stock or index (e.g. RELIANCE, TCS, INFY, NIFTY)"
+              : "Search pair (e.g. BTCUSDT, ETHBTC, EURUSDT)"
+          }
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Escape") onClose();
-            if (e.key === "Enter" && filtered.length > 0) {
-              handleSelect(filtered[0]);
+            if (e.key === "Enter") {
+              if (marketMode === "indian" && indianSymbols.length > 0) {
+                handleSelect(indianSymbols[0].symbol);
+              } else if (marketMode === "crypto" && filteredCrypto.length > 0) {
+                handleSelect(filteredCrypto[0].symbol);
+              }
             }
           }}
         />
         <div className="symbol-search-results">
-          {filtered.map((s) => (
-            <button
-              key={s.symbol}
-              className="symbol-result-item"
-              onClick={() => handleSelect(s)}
-            >
-              <span>
-                <span className="symbol-result-base">{s.baseAsset}</span>
-                {" / "}
-                <span className="symbol-result-quote">{s.quoteAsset}</span>
-              </span>
-              <span className="symbol-result-quote">{s.symbol}</span>
-            </button>
-          ))}
-          {filtered.length === 0 && (
-            <div className="symbol-search-empty">
-              {symbols.length === 0
-                ? "Loading symbols…"
-                : "No matching trading pair found"}
-            </div>
+          {marketMode === "indian" ? (
+            <>
+              {indianSymbols.map((s) => (
+                <button
+                  key={s.symbol}
+                  className="symbol-result-item"
+                  onClick={() => handleSelect(s.symbol)}
+                >
+                  <span>
+                    <span className="symbol-result-base">{s.baseAsset}</span>
+                    {" — "}
+                    <span className="symbol-result-quote">{s.name}</span>
+                  </span>
+                  <span className="symbol-result-quote">
+                    {s.exchange} • {s.symbol}
+                  </span>
+                </button>
+              ))}
+              {indianSymbols.length === 0 && (
+                <div className="symbol-search-empty">
+                  No matching Indian stock or index found
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              {filteredCrypto.map((s) => (
+                <button
+                  key={s.symbol}
+                  className="symbol-result-item"
+                  onClick={() => handleSelect(s.symbol)}
+                >
+                  <span>
+                    <span className="symbol-result-base">{s.baseAsset}</span>
+                    {" / "}
+                    <span className="symbol-result-quote">{s.quoteAsset}</span>
+                  </span>
+                  <span className="symbol-result-quote">{s.symbol}</span>
+                </button>
+              ))}
+              {filteredCrypto.length === 0 && (
+                <div className="symbol-search-empty">
+                  {symbols.length === 0
+                    ? "Loading symbols…"
+                    : "No matching trading pair found"}
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

@@ -61,7 +61,7 @@ body {
 
 .app-layout {
   display: grid;
-  grid-template-rows: 44px 1fr;
+  grid-template-rows: auto 1fr;
   grid-template-columns: 48px 1fr 300px;
   height: 100vh;
   height: 100dvh;
@@ -77,15 +77,18 @@ body {
 .top-toolbar {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   background: var(--bg-secondary);
   border-bottom: 1px solid var(--border);
-  padding: 0 8px;
-  height: 44px;
+  padding: 2px 8px;
+  min-height: 44px;
+  height: auto;
   overflow: visible;
   position: relative;
   z-index: 100;
   gap: 2px;
+  row-gap: 4px;
 }
 
 .toolbar-logo {
@@ -1348,6 +1351,231 @@ body {
   pointer-events: auto;
   cursor: crosshair;
   z-index: 15;
+}
+
+/* ── Crosshair '+' Quick Horizontal Line Button & Menu ─────────── */
+.crosshair-plus-anchor {
+  position: absolute;
+  z-index: 22;
+  display: flex;
+  align-items: center;
+}
+
+.crosshair-plus-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid #363a45;
+  background: #131722;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.crosshair-plus-btn:hover,
+.crosshair-plus-btn.active {
+  background: #2962ff;
+  border-color: #2962ff;
+}
+
+.crosshair-plus-menu {
+  position: absolute;
+  right: calc(100% + 6px);
+  top: 0;
+  background: #ffffff;
+  border: 1px solid #e0e3eb;
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
+  padding: 4px;
+  min-width: 260px;
+  z-index: 30;
+}
+
+.crosshair-plus-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #131722;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.crosshair-plus-menu-item:hover {
+  background: #f0f3fa;
+}
+
+.crosshair-plus-shortcut {
+  margin-left: auto;
+  font-size: 11px;
+  color: #787b86;
+}
+
+/* ── Floating Selected Drawing Toolbar ─────────────────────────── */
+.drawing-floating-bar {
+  position: absolute;
+  top: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 28;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  background: #ffffff;
+  color: #131722;
+  border: 1px solid #e0e3eb;
+  border-radius: 8px;
+  padding: 4px 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+}
+
+.drawing-fb-item {
+  position: relative;
+}
+
+.drawing-fb-btn {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #131722;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.drawing-fb-btn:hover,
+.drawing-fb-btn.active {
+  background: #f0f3fa;
+}
+
+.drawing-fb-btn.danger:hover {
+  background: #ffebee;
+  color: #c62828;
+}
+
+.drawing-fb-color-icon {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.drawing-fb-color-bar {
+  width: 14px;
+  height: 3px;
+  border-radius: 1px;
+  margin-top: 2px;
+}
+
+.drawing-fb-sep {
+  width: 1px;
+  height: 18px;
+  background: #e0e3eb;
+  margin: 0 3px;
+}
+
+.drawing-fb-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  background: #ffffff;
+  border: 1px solid #e0e3eb;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+  padding: 6px;
+  z-index: 35;
+}
+
+.drawing-fb-colors {
+  display: grid;
+  grid-template-columns: repeat(5, 24px);
+  gap: 5px;
+}
+
+.drawing-fb-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+  cursor: pointer;
+}
+
+.drawing-fb-swatch.selected {
+  outline: 2px solid #2962ff;
+  outline-offset: 1px;
+}
+
+.drawing-fb-text-pop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.drawing-fb-text-pop input {
+  width: 150px;
+  padding: 5px 8px;
+  border: 1px solid #d1d4dc;
+  border-radius: 5px;
+  font-size: 12px;
+  outline: none;
+}
+
+.drawing-fb-text-pop button {
+  padding: 5px 8px;
+  border: 1px solid #d1d4dc;
+  border-radius: 5px;
+  background: #f8f9fd;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.drawing-fb-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 118px;
+  gap: 2px;
+}
+
+.drawing-fb-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #131722;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.drawing-fb-opt:hover {
+  background: #f0f3fa;
+}
+
+.drawing-fb-opt.selected {
+  background: #1e222d;
+  color: #ffffff;
 }
 
 /* ── Settings Toolbar Button ────────────────────────────────────── */
@@ -3791,10 +4019,106 @@ body {
   color: #c62828;
 }
 
+@media (max-width: 1440px) {
+  .toolbar-logo {
+    padding: 0 6px 0 2px;
+    margin-right: 2px;
+    font-size: 13px;
+  }
+
+  .tf-btn {
+    padding: 3px 5px;
+    font-size: 11.5px;
+  }
+
+  .toolbar-divider {
+    margin: 0 2px;
+  }
+}
+
 @media (max-width: 1320px) {
   .toolbar-change {
     display: none;
   }
+
+  .toolbar-divider {
+    display: none;
+  }
+}
+
+/* ── Indian Market Selector, Status Pill & Exchange Filter ─────── */
+.market-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg-primary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.market-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+
+.market-mode-btn:hover {
+  color: var(--text-primary);
+}
+
+.market-mode-btn.active {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.market-status-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(255, 152, 0, 0.15);
+  color: #ffb74d;
+  border: 1px solid rgba(255, 152, 0, 0.35);
+  white-space: nowrap;
+}
+
+.market-status-pill.open {
+  background: rgba(38, 166, 154, 0.15);
+  color: #26a69a;
+  border-color: rgba(38, 166, 154, 0.4);
+}
+
+.symbol-exchange-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 10px 14px 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.symbol-exchange-tab {
+  border: 1px solid var(--border);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.symbol-exchange-tab.active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
 }
 
 /* ── Profile & User Password Management ────────────────────────── */
@@ -4057,7 +4381,7 @@ body {
     position: fixed;
     inset: 0;
     background: rgba(0, 0, 0, 0.55);
-    z-index: 90;
+    z-index: 140;
   }
 
   .watchlist-panel {
@@ -4067,7 +4391,7 @@ body {
     left: auto;
     bottom: 0;
     width: min(88vw, 320px);
-    z-index: 95;
+    z-index: 150;
     box-shadow: -6px 0 24px rgba(0, 0, 0, 0.6);
   }
 
@@ -4097,7 +4421,14 @@ body {
   }
 
   .pine-editor-panel {
-    height: 55dvh;
+    height: 68dvh;
+    max-height: calc(100dvh - 80px);
+  }
+
+  .pine-editor-panel.maximized {
+    height: calc(100% - 32px);
+    top: 0;
+    bottom: 32px;
   }
 
   .pine-toolbar {
@@ -4106,6 +4437,34 @@ body {
     min-height: 40px;
     padding: 6px 8px;
     gap: 6px;
+  }
+
+  .pine-toolbar-left,
+  .pine-toolbar-right {
+    flex-wrap: wrap;
+    gap: 6px;
+    width: 100%;
+  }
+
+  .pine-toolbar-right {
+    justify-content: flex-end;
+  }
+
+  .pine-name-input {
+    width: 120px;
+    min-width: 90px;
+    flex: 1;
+  }
+
+  .pine-dropdown-menu {
+    width: min(92vw, 320px);
+    max-height: 50dvh;
+    left: 0;
+    right: auto;
+  }
+
+  .pine-console {
+    max-height: 110px;
   }
 
   /* Modals responsive sizing */
@@ -4129,13 +4488,24 @@ body {
     width: 96vw !important;
     max-width: 96vw !important;
     height: auto !important;
-    max-height: 90dvh !important;
+    max-height: 92dvh !important;
+  }
+
+  .indicator-modal-header {
+    padding: 12px 14px;
+  }
+
+  .indicator-modal-header h2 {
+    font-size: 15px;
   }
 
   .indicator-modal-body,
   .settings-body {
+    display: flex;
     flex-direction: column;
-    overflow-y: auto;
+    overflow: hidden;
+    min-height: 0;
+    flex: 1;
   }
 
   .indicator-modal-sidebar,
@@ -4145,10 +4515,114 @@ body {
     border-right: none !important;
     border-bottom: 1px solid var(--border);
     flex-direction: row !important;
+    align-items: center;
     overflow-x: auto;
+    scrollbar-width: none;
     flex-shrink: 0;
     padding: 6px 8px !important;
     gap: 4px;
+  }
+
+  .indicator-modal-sidebar::-webkit-scrollbar,
+  .settings-sidebar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .indicator-modal-sidebar .sidebar-group-title {
+    display: none;
+  }
+
+  .indicator-modal-sidebar .sidebar-nav-item,
+  .settings-sidebar .settings-nav-item {
+    width: auto;
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 6px 10px;
+  }
+
+  .indicator-modal-main,
+  .settings-content {
+    min-height: 0;
+    flex: 1;
+    overflow-y: auto;
+    padding: 10px 12px;
+  }
+
+  .indicator-filter-pills {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+    padding-bottom: 4px;
+  }
+
+  .indicator-filter-pills::-webkit-scrollbar {
+    display: none;
+  }
+
+  .filter-pill-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .indicator-list-header {
+    display: none;
+  }
+
+  .indicator-row-item {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 10px;
+  }
+
+  .indicator-name-col {
+    min-width: 0;
+    flex: 1 1 200px;
+  }
+
+  .indicator-cat-col {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .settings-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .settings-footer,
+  .tv-modal-footer {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 14px;
+  }
+
+  .tv-modal-tabs {
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: none;
+  }
+
+  .tv-modal-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tv-modal-body {
+    padding: 12px 14px;
+    max-height: 62dvh;
+  }
+
+  .tv-input-row,
+  .tv-style-row,
+  .tv-vis-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .tv-vis-right {
+    width: 100%;
+    justify-content: space-between;
   }
 
   .user-mgmt-grid {

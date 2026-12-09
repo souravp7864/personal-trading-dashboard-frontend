@@ -67,6 +67,10 @@ interface MainChartProps {
   activeTool: DrawingType;
   drawings: ChartDrawing[];
   onAddDrawing: (drawing: ChartDrawing) => void;
+  selectedDrawingId?: string | null;
+  onSelectDrawing?: (id: string | null) => void;
+  onUpdateDrawing?: (drawing: ChartDrawing) => void;
+  onDeleteDrawing?: (id: string) => void;
   onFinishDrawingTool: () => void;
   onToggleIndicatorVisibility: (instanceId: string) => void;
   onRemoveIndicator: (instanceId: string) => void;
@@ -100,6 +104,10 @@ export default function MainChart({
   activeTool,
   drawings,
   onAddDrawing,
+  selectedDrawingId,
+  onSelectDrawing,
+  onUpdateDrawing,
+  onDeleteDrawing,
   onFinishDrawingTool,
   onToggleIndicatorVisibility,
   onRemoveIndicator,
@@ -163,6 +171,17 @@ export default function MainChart({
   const [candlesList, setCandlesList] = useState<Candle[]>([]);
 
   const [ohlc, setOhlc] = useState<OHLCValues | null>(null);
+  const [crosshairPlus, setCrosshairPlus] = useState<{
+    y: number;
+    price: number;
+    time: number;
+  } | null>(null);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const plusMenuOpenRef = useRef(false);
+  const isHoveringPlusRef = useRef(false);
+  useEffect(() => {
+    plusMenuOpenRef.current = plusMenuOpen;
+  }, [plusMenuOpen]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [liveScaleInfo, setLiveScaleInfo] = useState<{
@@ -437,6 +456,26 @@ export default function MainChart({
 
     // OHLC crosshair subscriber (throttled to animation frames)
     chart.subscribeCrosshairMove((param) => {
+      if (!plusMenuOpenRef.current && !isHoveringPlusRef.current) {
+        if (param.point && param.point.y >= 8 && param.point.x >= 0 && mainSeriesRef.current) {
+          const hoveredPrice = mainSeriesRef.current.coordinateToPrice(param.point.y);
+          if (hoveredPrice !== null && Number.isFinite(hoveredPrice)) {
+            const fallbackTime =
+              allCandlesRef.current[allCandlesRef.current.length - 1]?.time ??
+              Math.floor(Date.now() / 1000);
+            setCrosshairPlus({
+              y: param.point.y,
+              price: hoveredPrice,
+              time: param.time ? Number(param.time) : fallbackTime,
+            });
+          } else {
+            setCrosshairPlus(null);
+          }
+        } else {
+          setCrosshairPlus(null);
+        }
+      }
+
       if (!isApplyingSyncCrosshairRef.current) {
         onSyncCrosshairRef.current?.(
           paneIdRef.current,
@@ -707,6 +746,9 @@ export default function MainChart({
         socket = createMarketSocket(symbol, interval, (candle) => {
           if (cancelled) return;
           const all = allCandlesRef.current;
+          if (all.length > 0 && candle.time < all[all.length - 1].time) {
+            return;
+          }
           const isNewBar = all.length > 0 && all[all.length - 1].time !== candle.time;
           if (all.length > 0 && all[all.length - 1].time === candle.time) {
             all[all.length - 1] = candle;
@@ -1828,6 +1870,65 @@ export default function MainChart({
               )}
             </div>
           )}
+        {chartInstance && mainSeriesInstance && crosshairPlus && (
+          <div
+            className="crosshair-plus-anchor"
+            style={{
+              top: Math.max(4, crosshairPlus.y - 11),
+              right: Math.max(54, chartInstance.priceScale("right").width() + 2),
+            }}
+            onMouseEnter={() => {
+              isHoveringPlusRef.current = true;
+            }}
+            onMouseLeave={() => {
+              isHoveringPlusRef.current = false;
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className={`crosshair-plus-btn ${plusMenuOpen ? "active" : ""}`}
+              title={`Draw horizontal line at ${formatPrice(crosshairPlus.price)}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setPlusMenuOpen((v) => !v);
+              }}
+            >
+              +
+            </button>
+            {plusMenuOpen && (
+              <div
+                className="crosshair-plus-menu"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  className="crosshair-plus-menu-item"
+                  onClick={() => {
+                    onAddDrawing({
+                      id: `hline_${Date.now()}`,
+                      type: "horizontal",
+                      p1: {
+                        time: crosshairPlus.time,
+                        price: Number(crosshairPlus.price.toFixed(6)),
+                      },
+                      color: "#2962ff",
+                      lineWidth: 2,
+                    });
+                    setPlusMenuOpen(false);
+                  }}
+                >
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <line x1="2" y1="12" x2="22" y2="12" />
+                    <circle cx="12" cy="12" r="2" fill="currentColor" />
+                  </svg>
+                  <span>Draw horizontal line at {formatPrice(crosshairPlus.price)}</span>
+                  <span className="crosshair-plus-shortcut">Alt + H</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         {chartInstance && mainSeriesInstance && (
           <DrawingCanvas
             chart={chartInstance}
@@ -1842,6 +1943,10 @@ export default function MainChart({
             customFills={allCustomFills}
             customBgColors={allCustomBgColors}
             signalMarkers={allSignalMarkers}
+            selectedDrawingId={selectedDrawingId}
+            onSelectDrawing={onSelectDrawing}
+            onUpdateDrawing={onUpdateDrawing}
+            onDeleteDrawing={onDeleteDrawing}
             onAddDrawing={onAddDrawing}
             onFinishTool={onFinishDrawingTool}
           />

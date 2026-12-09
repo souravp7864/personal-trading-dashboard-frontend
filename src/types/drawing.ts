@@ -18,5 +18,6 @@ export interface ChartDrawing {
   p2?: DrawingPoint; // For trendline, rectangle, measure
   color: string;
   lineWidth: number;
+  lineStyle?: "solid" | "dashed" | "dotted";
   text?: string;
 }

@@ -1,3 +1,6 @@
+export type MarketMode = "crypto" | "indian";
+export type IndianExchangeFilter = "ALL" | "NSE" | "BSE" | "FUTURES";
+
 /** A single OHLCV candle. */
 export interface Candle {
   time: number;
@@ -15,7 +18,7 @@ export interface SymbolInfo {
   quoteAsset: string;
 }
 
-/** 24-hour rolling ticker for one symbol. */
+/** 24-hour rolling ticker / quote for one symbol. */
 export interface Ticker24h {
   symbol: string;
   lastPrice: number;
@@ -25,6 +28,12 @@ export interface Ticker24h {
   lowPrice: number;
   volume: number;
   quoteVolume: number;
+  currency?: string;
+  exchangeName?: string;
+  marketState?: string;
+  dataStatus?: "REGULAR" | "DELAYED" | "CLOSED";
+  lastUpdated?: number;
+  isDelayed?: boolean;
 }
 
 /** All timeframes supported by Binance. */
@@ -43,9 +52,19 @@ const KNOWN_QUOTES = [
   "BTC", "ETH", "BNB", "XRP", "SOL", "DOGE", "DAI", "TRX", "USD",
 ];
 
-/** Splits a trading pair symbol (e.g. "ETHBTC", "BTCUSDT") into base and quote assets. */
+/** Splits a trading pair or Indian stock symbol into base and quote/exchange labels. */
 export function splitTradingPair(symbol: string): { base: string; quote: string } {
   const upper = symbol.toUpperCase();
+  if (upper === "^NSEI") return { base: "NIFTY 50", quote: "INDEX" };
+  if (upper === "^NSEBANK") return { base: "BANK NIFTY", quote: "INDEX" };
+  if (upper === "^BSESN") return { base: "SENSEX", quote: "INDEX" };
+  if (upper === "^CNXIT") return { base: "NIFTY IT", quote: "INDEX" };
+  if (upper === "NIFTY_FIN_SERVICE.NS") return { base: "FINNIFTY", quote: "INDEX" };
+  if (upper === "NIFTY_MIDCAP_100.NS") return { base: "MIDCPNIFTY", quote: "INDEX" };
+  if (upper.endsWith("1!") || upper.endsWith("2!")) return { base: upper, quote: "FUT" };
+  if (upper.endsWith(".NS")) return { base: upper.slice(0, -3), quote: "NSE" };
+  if (upper.endsWith(".BO")) return { base: upper.slice(0, -3), quote: "BSE" };
+
   for (const q of KNOWN_QUOTES) {
     if (upper.endsWith(q) && upper.length > q.length) {
       return { base: upper.slice(0, upper.length - q.length), quote: q };

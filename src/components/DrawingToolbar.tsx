@@ -3,13 +3,17 @@ import type { DrawingType } from "../types/drawing";
 interface DrawingToolbarProps {
   activeTool: DrawingType;
   drawingsCount: number;
+  hasSelectedDrawing?: boolean;
   onSelectTool: (tool: DrawingType) => void;
+  onDeleteSelected?: () => void;
   onClearDrawings: () => void;
 }
 
 export default function DrawingToolbar({
   activeTool,
   drawingsCount,
+  hasSelectedDrawing = false,
+  onDeleteSelected,
   onClearDrawings,
   onSelectTool,
 }: DrawingToolbarProps) {
@@ -95,16 +99,24 @@ export default function DrawingToolbar({
 
       <div className="drawing-toolbar-divider" />
 
-      {/* Clear all drawings */}
+      {/* Delete selected drawing or clear all drawings */}
       <button
         type="button"
-        className="drawing-tool-btn trash-btn"
-        onClick={onClearDrawings}
+        className={`drawing-tool-btn trash-btn ${hasSelectedDrawing ? "active" : ""}`}
+        onClick={() => {
+          if (hasSelectedDrawing && onDeleteSelected) {
+            onDeleteSelected();
+          } else {
+            onClearDrawings();
+          }
+        }}
         disabled={drawingsCount === 0}
         title={
-          drawingsCount > 0
-            ? `Clear all drawings (${drawingsCount})`
-            : "No drawings to clear"
+          hasSelectedDrawing
+            ? "Delete selected drawing"
+            : drawingsCount > 0
+              ? `Clear all drawings (${drawingsCount})`
+              : "No drawings to clear"
         }
       >
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">

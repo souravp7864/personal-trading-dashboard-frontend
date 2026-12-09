@@ -19,7 +19,7 @@ export async function fetchKlines(
   limit = 300,
   endTime?: number,
 ): Promise<Candle[]> {
-  let url = `${API_BASE}/api/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`;
+  let url = `${API_BASE}/api/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`;
   if (endTime !== undefined) url += `&endTime=${endTime}`;
   const res = await authFetch(url);
   if (!res.ok) throw new Error("Failed to load candles");
@@ -28,7 +28,7 @@ export async function fetchKlines(
 
 /** Fetch the 24-hour rolling ticker for a single symbol. */
 export async function fetchTicker24h(symbol: string): Promise<Ticker24h> {
-  const res = await authFetch(`${API_BASE}/api/ticker24h?symbol=${symbol}`);
+  const res = await authFetch(`${API_BASE}/api/ticker24h?symbol=${encodeURIComponent(symbol)}`);
   if (!res.ok) throw new Error("Failed to load ticker");
   return res.json();
 }

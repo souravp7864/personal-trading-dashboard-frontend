@@ -4,8 +4,12 @@ import type { ChartPaneConfig, LayoutSyncOptions } from "../types/layout";
 import type { ChartSettings } from "../types/settings";
 import type { ChartDrawing } from "../types/drawing";
 
+import type { MarketMode } from "../types/market";
+
 export interface UserWorkspace {
+  marketMode?: MarketMode;
   watchlist?: string[];
+  indianWatchlist?: string[];
   layoutId?: string;
   syncOptions?: LayoutSyncOptions;
   panes?: ChartPaneConfig[];

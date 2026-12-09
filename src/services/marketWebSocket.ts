@@ -13,7 +13,7 @@ export function createMarketSocket(
 ): { close: () => void } {
   const token = encodeURIComponent(getAuthToken());
   const ws = new WebSocket(
-    `${WS_BASE}/?symbol=${symbol}&interval=${interval}&token=${token}`,
+    `${WS_BASE}/?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&token=${token}`,
   );
 
   ws.onmessage = (event) => {

@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, useCallback, useMemo } from "react";
-import type { IChartApi, ISeriesApi, Time } from "lightweight-charts";
+import type { IChartApi, ISeriesApi, Logical, Time } from "lightweight-charts";
 import type { ChartDrawing, DrawingPoint, DrawingType } from "../types/drawing";
 import type { Candle } from "../types/market";
 import type {
@@ -28,6 +28,10 @@ interface DrawingCanvasProps {
   customFills?: PineCustomFill[];
   customBgColors?: PineCustomBgColor[];
   signalMarkers?: PineCustomMarker[];
+  selectedDrawingId?: string | null;
+  onSelectDrawing?: (id: string | null) => void;
+  onUpdateDrawing?: (drawing: ChartDrawing) => void;
+  onDeleteDrawing?: (id: string) => void;
   onAddDrawing: (drawing: ChartDrawing) => void;
   onFinishTool: () => void;
 }
@@ -45,6 +49,10 @@ const DrawingCanvas = memo(function DrawingCanvas({
   customFills,
   customBgColors,
   signalMarkers,
+  selectedDrawingId,
+  onSelectDrawing,
+  onUpdateDrawing,
+  onDeleteDrawing,
   onAddDrawing,
   onFinishTool,
 }: DrawingCanvasProps) {
@@ -54,6 +62,7 @@ const DrawingCanvas = memo(function DrawingCanvas({
   const [startPoint, setStartPoint] = useState<DrawingPoint | null>(null);
   const [currentMouse, setCurrentMouse] = useState<DrawingPoint | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
+  const [openMenu, setOpenMenu] = useState<"color" | "text" | "width" | "style" | null>(null);
 
   const candleMap = useMemo(() => {
     const map = new Map<number, Candle>();
@@ -138,11 +147,17 @@ const DrawingCanvas = memo(function DrawingCanvas({
 
       let finalTime = timeVal;
       if (finalTime === null) {
-        // Fallback: estimate closest candle time by x coordinate
-        const total = candles.length;
-        const ratio = Math.max(0, Math.min(1, x / canvas.width));
-        const index = Math.floor(ratio * total);
-        finalTime = candles[index]?.time ?? candles[candles.length - 1].time;
+        const lastCandle = candles[candles.length - 1];
+        const prevCandle = candles[candles.length - 2];
+        const barStep =
+          lastCandle && prevCandle ? Math.max(1, lastCandle.time - prevCandle.time) : 3600;
+        const logical = chart.timeScale().coordinateToLogical(x);
+        if (logical !== null && lastCandle) {
+          const offsetBars = (logical as number) - (candles.length - 1);
+          finalTime = Math.round(lastCandle.time + offsetBars * barStep);
+        } else {
+          finalTime = lastCandle.time;
+        }
       }
 
       return {
@@ -151,6 +166,27 @@ const DrawingCanvas = memo(function DrawingCanvas({
       };
     },
     [chart, mainSeries, candles]
+  );
+
+  const timeToX = useCallback(
+    (time: number): number | null => {
+      if (!chart) return null;
+      const timeScale = chart.timeScale();
+      const direct = timeScale.timeToCoordinate(time as unknown as Time);
+      if (direct !== null) return direct;
+      const lastCandle = candles[candles.length - 1];
+      const prevCandle = candles[candles.length - 2];
+      const barStep =
+        lastCandle && prevCandle ? Math.max(1, lastCandle.time - prevCandle.time) : 3600;
+      if (lastCandle && time > lastCandle.time) {
+        const offsetBars = (time - lastCandle.time) / barStep;
+        return timeScale.logicalToCoordinate(
+          (candles.length - 1 + offsetBars) as unknown as Logical
+        );
+      }
+      return null;
+    },
+    [chart, candles]
   );
 
   // ── Redraw Canvas ────────────────────────────────────────────────────
@@ -169,6 +205,7 @@ const DrawingCanvas = memo(function DrawingCanvas({
     }
 
     const timeScale = chart.timeScale();
+    const toX = timeToX;
 
     // 0a. Draw Pine Script bgcolor() vertical background highlights (Back layer)
     if (bgCanvas && bgCtx && customBgColors && customBgColors.length > 0) {
@@ -372,21 +409,44 @@ const DrawingCanvas = memo(function DrawingCanvas({
 
     // 1. Draw committed drawings
     drawings.forEach((d) => {
-      const x1 = timeScale.timeToCoordinate(d.p1.time as unknown as Time);
+      const isSelected = d.id === selectedDrawingId;
+      const x1 = toX(d.p1.time);
       const y1 = mainSeries.priceToCoordinate(d.p1.price);
 
       ctx.strokeStyle = d.color;
-      ctx.lineWidth = d.lineWidth;
+      ctx.lineWidth = isSelected ? Math.max(2, d.lineWidth) : d.lineWidth;
       ctx.fillStyle = d.color;
+      const lineDash =
+        d.lineStyle === "dashed"
+          ? [6, 4]
+          : d.lineStyle === "dotted"
+            ? [2, 3]
+            : [];
 
       if (d.type === "horizontal" && y1 !== null) {
-        // Full width horizontal ray
+        // Full width horizontal line (solid by default, or dashed/dotted)
         ctx.beginPath();
-        ctx.setLineDash([4, 4]);
+        ctx.setLineDash(lineDash);
         ctx.moveTo(0, y1);
         ctx.lineTo(canvas.width, y1);
         ctx.stroke();
         ctx.setLineDash([]);
+
+        if (d.text) {
+          ctx.fillStyle = d.color;
+          ctx.font = "600 12px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.fillText(d.text, 14, y1 - 6);
+        }
+
+        if (isSelected) {
+          ctx.fillStyle = "#ffffff";
+          ctx.strokeStyle = d.color;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(canvas.width * 0.5, y1, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
 
         // Price badge on the right
         ctx.fillStyle = d.color;
@@ -397,20 +457,22 @@ const DrawingCanvas = memo(function DrawingCanvas({
       } else if (d.type === "vertical" && x1 !== null) {
         // Full height vertical line
         ctx.beginPath();
-        ctx.setLineDash([4, 4]);
+        ctx.setLineDash(lineDash.length > 0 ? lineDash : [4, 4]);
         ctx.moveTo(x1, 0);
         ctx.lineTo(x1, canvas.height);
         ctx.stroke();
         ctx.setLineDash([]);
       } else if (d.type === "trendline" && d.p2 && x1 !== null && y1 !== null) {
-        const x2 = timeScale.timeToCoordinate(d.p2.time as unknown as Time);
+        const x2 = toX(d.p2.time);
         const y2 = mainSeries.priceToCoordinate(d.p2.price);
 
         if (x2 !== null && y2 !== null) {
           ctx.beginPath();
+          ctx.setLineDash(lineDash);
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
           ctx.stroke();
+          ctx.setLineDash([]);
 
           // Endpoint handles
           ctx.beginPath();
@@ -419,7 +481,7 @@ const DrawingCanvas = memo(function DrawingCanvas({
           ctx.fill();
         }
       } else if (d.type === "rectangle" && d.p2 && x1 !== null && y1 !== null) {
-        const x2 = timeScale.timeToCoordinate(d.p2.time as unknown as Time);
+        const x2 = toX(d.p2.time);
         const y2 = mainSeries.priceToCoordinate(d.p2.price);
 
         if (x2 !== null && y2 !== null) {
@@ -433,7 +495,7 @@ const DrawingCanvas = memo(function DrawingCanvas({
           ctx.strokeRect(rx, ry, rw, rh);
         }
       } else if (d.type === "measure" && d.p2 && x1 !== null && y1 !== null) {
-        const x2 = timeScale.timeToCoordinate(d.p2.time as unknown as Time);
+        const x2 = toX(d.p2.time);
         const y2 = mainSeries.priceToCoordinate(d.p2.price);
 
         if (x2 !== null && y2 !== null) {
@@ -461,9 +523,9 @@ const DrawingCanvas = memo(function DrawingCanvas({
 
     // 2. Draw active in-progress preview
     if (isDrawing && startPoint && currentMouse) {
-      const x1 = timeScale.timeToCoordinate(startPoint.time as unknown as Time);
+      const x1 = toX(startPoint.time);
       const y1 = mainSeries.priceToCoordinate(startPoint.price);
-      const x2 = timeScale.timeToCoordinate(currentMouse.time as unknown as Time);
+      const x2 = toX(currentMouse.time);
       const y2 = mainSeries.priceToCoordinate(currentMouse.price);
 
       ctx.strokeStyle = "#2962ff";
@@ -525,6 +587,8 @@ const DrawingCanvas = memo(function DrawingCanvas({
     customBgColors,
     signalMarkers,
     candleMap,
+    selectedDrawingId,
+    timeToX,
   ]);
 
   const scheduleRedraw = useCallback(() => {
@@ -587,6 +651,92 @@ const DrawingCanvas = memo(function DrawingCanvas({
       window.removeEventListener("pointerup", handleWindowPointerUp);
     };
   }, [chart, scheduleRedraw]);
+
+  // ── Hit-testing & Keyboard Delete for Individual Drawing Selection ───
+  useEffect(() => {
+    if (!chart || !mainSeries || !onSelectDrawing) return;
+    const parentEl = canvasRef.current?.parentElement;
+    if (!parentEl) return;
+
+    let downX = 0;
+    let downY = 0;
+
+    const handleDown = (e: PointerEvent) => {
+      downX = e.clientX;
+      downY = e.clientY;
+    };
+
+    const handleUp = (e: PointerEvent) => {
+      if (activeTool !== "cursor" || e.button !== 0) return;
+      if ((e.target as HTMLElement | null)?.closest(".drawing-floating-bar, .crosshair-plus-anchor")) {
+        return;
+      }
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
+
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+        let hitId: string | null = null;
+      for (let i = drawings.length - 1; i >= 0; i--) {
+        const d = drawings[i];
+        const x1 = timeToX(d.p1.time);
+        const y1 = mainSeries.priceToCoordinate(d.p1.price);
+        if (d.type === "horizontal" && y1 !== null && Math.abs(py - y1) <= 8) {
+          hitId = d.id;
+          break;
+        }
+        if (d.type === "vertical" && x1 !== null && Math.abs(px - x1) <= 8) {
+          hitId = d.id;
+          break;
+        }
+        if (d.p2 && x1 !== null && y1 !== null) {
+          const x2 = timeToX(d.p2.time);
+          const y2 = mainSeries.priceToCoordinate(d.p2.price);
+          if (x2 === null || y2 === null) continue;
+          if (d.type === "trendline") {
+            const dx = x2 - x1;
+            const dy = y2 - y1;
+            const lenSq = dx * dx + dy * dy;
+            const t = lenSq > 0 ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq)) : 0;
+            const dist = Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+            if (dist <= 8) {
+              hitId = d.id;
+              break;
+            }
+          } else {
+            const rx = Math.min(x1, x2);
+            const ry = Math.min(y1, y2);
+            const rw = Math.abs(x2 - x1);
+            const rh = Math.abs(y2 - y1);
+            if (px >= rx - 6 && px <= rx + rw + 6 && py >= ry - 6 && py <= ry + rh + 6) {
+              hitId = d.id;
+              break;
+            }
+          }
+        }
+      }
+      onSelectDrawing(hitId);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.key === "Delete" || e.key === "Backspace") && selectedDrawingId && onDeleteDrawing) {
+        const tag = (e.target as HTMLElement)?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA") return;
+        onDeleteDrawing(selectedDrawingId);
+      }
+    };
+
+    parentEl.addEventListener("pointerdown", handleDown);
+    parentEl.addEventListener("pointerup", handleUp);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      parentEl.removeEventListener("pointerdown", handleDown);
+      parentEl.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [chart, mainSeries, activeTool, drawings, selectedDrawingId, onSelectDrawing, onDeleteDrawing, timeToX]);
 
   // ── Resize Observer for Canvas buffer size ───────────────────────────
   useEffect(() => {
@@ -675,6 +825,15 @@ const DrawingCanvas = memo(function DrawingCanvas({
     onFinishTool();
   };
 
+  const selectedDrawing = selectedDrawingId
+    ? drawings.find((d) => d.id === selectedDrawingId) ?? null
+    : null;
+
+  const paletteColors = [
+    "#2962ff", "#ef5350", "#26a69a", "#ff9800", "#ab47bc",
+    "#ffffff", "#787b86", "#131722", "#fdd835", "#00bcd4",
+  ];
+
   return (
     <>
       <canvas ref={bgCanvasRef} className="drawing-bg-canvas" />
@@ -685,6 +844,200 @@ const DrawingCanvas = memo(function DrawingCanvas({
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
       />
+      {selectedDrawing && onDeleteDrawing && (
+        <div
+          className="drawing-floating-bar"
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onMouseUp={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Color */}
+          <div className="drawing-fb-item">
+            <button
+              type="button"
+              className={`drawing-fb-btn ${openMenu === "color" ? "active" : ""}`}
+              title="Line color"
+              onClick={() => setOpenMenu((m) => (m === "color" ? null : "color"))}
+            >
+              <span className="drawing-fb-color-icon">
+                ✎
+                <span
+                  className="drawing-fb-color-bar"
+                  style={{ background: selectedDrawing.color }}
+                />
+              </span>
+            </button>
+            {openMenu === "color" && onUpdateDrawing && (
+              <div className="drawing-fb-popover drawing-fb-colors">
+                {paletteColors.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`drawing-fb-swatch ${selectedDrawing.color === c ? "selected" : ""}`}
+                    style={{ background: c }}
+                    onClick={() => {
+                      onUpdateDrawing({ ...selectedDrawing, color: c });
+                      setOpenMenu(null);
+                    }}
+                  />
+                ))}
+                <input
+                  type="color"
+                  value={selectedDrawing.color}
+                  title="Custom color"
+                  onChange={(e) =>
+                    onUpdateDrawing({ ...selectedDrawing, color: e.target.value })
+                  }
+                  style={{ width: 24, height: 24, border: "none", padding: 0, cursor: "pointer" }}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Text */}
+          <div className="drawing-fb-item">
+            <button
+              type="button"
+              className={`drawing-fb-btn ${openMenu === "text" ? "active" : ""}`}
+              title="Line text"
+              onClick={() => setOpenMenu((m) => (m === "text" ? null : "text"))}
+            >
+              <span style={{ fontWeight: 700, fontSize: 13 }}>T</span>
+            </button>
+            {openMenu === "text" && onUpdateDrawing && (
+              <div className="drawing-fb-popover drawing-fb-text-pop">
+                <input
+                  type="text"
+                  placeholder="Add label text…"
+                  value={selectedDrawing.text || ""}
+                  autoFocus
+                  onChange={(e) =>
+                    onUpdateDrawing({ ...selectedDrawing, text: e.target.value })
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === "Escape") setOpenMenu(null);
+                  }}
+                />
+                {selectedDrawing.text && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateDrawing({ ...selectedDrawing, text: "" })}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Width (1px-4px) */}
+          <div className="drawing-fb-item">
+            <button
+              type="button"
+              className={`drawing-fb-btn ${openMenu === "width" ? "active" : ""}`}
+              title="Line thickness"
+              onClick={() => setOpenMenu((m) => (m === "width" ? null : "width"))}
+            >
+              <span style={{ fontSize: 12, fontWeight: 600 }}>
+                {selectedDrawing.lineWidth}px
+              </span>
+            </button>
+            {openMenu === "width" && onUpdateDrawing && (
+              <div className="drawing-fb-popover drawing-fb-list">
+                {[1, 2, 3, 4].map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    className={`drawing-fb-opt ${selectedDrawing.lineWidth === w ? "selected" : ""}`}
+                    onClick={() => {
+                      onUpdateDrawing({ ...selectedDrawing, lineWidth: w });
+                      setOpenMenu(null);
+                    }}
+                  >
+                    <span>—</span>
+                    <span>{w}px</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Style (Solid / Dashed / Dotted) */}
+          <div className="drawing-fb-item">
+            <button
+              type="button"
+              className={`drawing-fb-btn ${openMenu === "style" ? "active" : ""}`}
+              title="Line style"
+              onClick={() => setOpenMenu((m) => (m === "style" ? null : "style"))}
+            >
+              <span style={{ fontSize: 12, fontWeight: 600 }}>
+                {(selectedDrawing.lineStyle || "solid") === "solid"
+                  ? "—"
+                  : selectedDrawing.lineStyle === "dashed"
+                    ? "---"
+                    : "···"}
+              </span>
+            </button>
+            {openMenu === "style" && onUpdateDrawing && (
+              <div className="drawing-fb-popover drawing-fb-list">
+                {(
+                  [
+                    { id: "solid", label: "Line", icon: "—" },
+                    { id: "dashed", label: "Dashed line", icon: "---" },
+                    { id: "dotted", label: "Dotted line", icon: "····" },
+                  ] as const
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    className={`drawing-fb-opt ${
+                      (selectedDrawing.lineStyle || "solid") === st.id ? "selected" : ""
+                    }`}
+                    onClick={() => {
+                      onUpdateDrawing({ ...selectedDrawing, lineStyle: st.id });
+                      setOpenMenu(null);
+                    }}
+                  >
+                    <span>{st.icon}</span>
+                    <span>{st.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="drawing-fb-sep" />
+
+          {/* Delete */}
+          <button
+            type="button"
+            className="drawing-fb-btn danger"
+            title="Delete drawing"
+            onClick={() => {
+              setOpenMenu(null);
+              onDeleteDrawing(selectedDrawing.id);
+            }}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            className="drawing-fb-btn"
+            title="Deselect"
+            onClick={() => {
+              setOpenMenu(null);
+              onSelectDrawing?.(null);
+            }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
     </>
   );
 });
