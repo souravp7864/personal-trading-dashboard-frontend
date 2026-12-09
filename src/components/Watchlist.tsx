@@ -16,9 +16,12 @@ type SymbolCategory =
   | "FUTURES"
   | "NSE_STOCKS"
   | "BSE_STOCKS"
+  | "GLOBAL_INDICES"
   | "COMMODITIES"
   | "FOREX"
   | "CRYPTO";
+
+const GLOBAL_INDEX_SYMBOLS = new Set(["NASDAQ", "US100", "DJI", "US30", "DXY"]);
 
 const INDIAN_INDEX_SYMBOLS = new Set([
   "^NSEI",
@@ -37,6 +40,7 @@ const FIAT_CODES = new Set([
 function getSymbolCategory(sym: string): SymbolCategory {
   const upper = sym.toUpperCase();
   if (INDIAN_INDEX_SYMBOLS.has(upper)) return "INDICES";
+  if (GLOBAL_INDEX_SYMBOLS.has(upper)) return "GLOBAL_INDICES";
   if (upper.endsWith("1!") || upper.endsWith("2!")) return "FUTURES";
   if (upper.endsWith(".NS")) return "NSE_STOCKS";
   if (upper.endsWith(".BO")) return "BSE_STOCKS";
@@ -49,6 +53,7 @@ function getSymbolCategory(sym: string): SymbolCategory {
 
 function getBadgeColor(sym: string, category: SymbolCategory): string {
   if (category === "INDICES") return "#ff9800";
+  if (category === "GLOBAL_INDICES") return "#2962ff";
   if (category === "FUTURES") return "#e91e63";
   if (category === "NSE_STOCKS") return "#00897b";
   if (category === "BSE_STOCKS") return "#8e24aa";
@@ -125,6 +130,7 @@ export default function Watchlist({
             { key: "BSE_STOCKS", label: "BSE STOCKS", symbols: [] },
           ]
         : [
+            { key: "GLOBAL_INDICES", label: "GLOBAL INDICES", symbols: [] },
             { key: "COMMODITIES", label: "COMMODITIES", symbols: [] },
             { key: "FOREX", label: "FOREX", symbols: [] },
             { key: "CRYPTO", label: "CRYPTO", symbols: [] },
@@ -203,7 +209,9 @@ export default function Watchlist({
                   const badgeColor = getBadgeColor(sym, group.key);
                   const pairParts = splitTradingPair(sym);
                   const shortLabel =
-                    group.key === "INDICES" || group.key === "FUTURES"
+                    group.key === "INDICES" ||
+                    group.key === "GLOBAL_INDICES" ||
+                    group.key === "FUTURES"
                       ? pairParts.base
                       : group.key === "NSE_STOCKS" || group.key === "BSE_STOCKS"
                         ? pairParts.base
@@ -301,7 +309,7 @@ export default function Watchlist({
             <div className="watchlist-details-symbol">{activeSymbol}</div>
             <div className="watchlist-details-sub">
               {activePair.quote ? `${activePair.base} / ${activePair.quote}` : activePair.base} •{" "}
-              {activeCategory === "INDICES"
+              {activeCategory === "INDICES" || activeCategory === "GLOBAL_INDICES"
                 ? "Index"
                 : activeCategory === "FUTURES"
                   ? "Futures (Underlying)"

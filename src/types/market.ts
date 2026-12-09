@@ -55,6 +55,9 @@ const KNOWN_QUOTES = [
 /** Splits a trading pair or Indian stock symbol into base and quote/exchange labels. */
 export function splitTradingPair(symbol: string): { base: string; quote: string } {
   const upper = symbol.toUpperCase();
+  if (upper === "NASDAQ" || upper === "US100") return { base: "NASDAQ", quote: "US100" };
+  if (upper === "DJI" || upper === "US30") return { base: "DOW JONES", quote: "US30" };
+  if (upper === "DXY") return { base: "DXY", quote: "TVC" };
   if (upper === "^NSEI") return { base: "NIFTY 50", quote: "INDEX" };
   if (upper === "^NSEBANK") return { base: "BANK NIFTY", quote: "INDEX" };
   if (upper === "^BSESN") return { base: "SENSEX", quote: "INDEX" };
