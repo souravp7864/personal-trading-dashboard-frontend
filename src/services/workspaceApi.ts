@@ -13,6 +13,7 @@ export interface UserWorkspace {
   layoutId?: string;
   syncOptions?: LayoutSyncOptions;
   panes?: ChartPaneConfig[];
+  indianPanes?: ChartPaneConfig[];
   settings?: ChartSettings;
   drawingsBySymbol?: Record<string, ChartDrawing[]>;
   favorites?: string[];

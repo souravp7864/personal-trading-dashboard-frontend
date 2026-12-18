@@ -194,6 +194,15 @@ function IndicatorSettingsDialog({
   const [showPaneLabels, setShowPaneLabels] = useState<boolean>(
     () => indicator.showPaneLabels !== false
   );
+  const [labelsOnPriceScale, setLabelsOnPriceScale] = useState<boolean>(
+    () => indicator.labelsOnPriceScale !== false
+  );
+  const [valuesInStatusLine, setValuesInStatusLine] = useState<boolean>(
+    () => indicator.valuesInStatusLine !== false
+  );
+  const [inputsInStatusLine, setInputsInStatusLine] = useState<boolean>(
+    () => indicator.inputsInStatusLine !== false
+  );
 
   // Precision output value
   const [precision, setPrecision] = useState<string>(() => indicator.precision || "Default");
@@ -215,7 +224,7 @@ function IndicatorSettingsDialog({
       {
         key: string;
         title: string;
-        type: "int" | "float" | "bool" | "color" | "string";
+        type: "int" | "float" | "bool" | "color" | "string" | "timeframe";
         value: number | boolean | string;
         minval?: number;
         maxval?: number;
@@ -425,6 +434,9 @@ function IndicatorSettingsDialog({
       visibilityRules,
       markerStyles: hasSignalMarkers ? markersMeta : indicator.markerStyles,
       showPaneLabels,
+      labelsOnPriceScale,
+      valuesInStatusLine,
+      inputsInStatusLine,
     };
 
     // If Pine Script, recalculate plots with input overrides
@@ -614,6 +626,37 @@ function IndicatorSettingsDialog({
                           style={{ backgroundColor: colorHex }}
                           onClick={() => handleOpenColorPicker(item.key)}
                         />
+                      </div>
+                    );
+                  }
+
+                  if (item.type === "timeframe") {
+                    return (
+                      <div key={item.key} className={`tv-input-row ${isInline ? "is-inline" : ""}`}>
+                        {!isInline && item.title && (
+                          <span className="tv-input-label">{item.title}</span>
+                        )}
+                        <select
+                          className="tv-select-box"
+                          value={String(item.value || "D")}
+                          onChange={(e) => handleInputChange(item.key, e.target.value)}
+                        >
+                          <option value="1">1 minute</option>
+                          <option value="5">5 minutes</option>
+                          <option value="15">15 minutes</option>
+                          <option value="30">30 minutes</option>
+                          <option value="45">45 minutes</option>
+                          <option value="60">1 hour</option>
+                          <option value="120">2 hours</option>
+                          <option value="180">3 hours</option>
+                          <option value="240">4 hours</option>
+                          <option value="D">1 day</option>
+                          <option value="W">1 week</option>
+                          <option value="M">1 month</option>
+                          <option value="3M">3 months</option>
+                          <option value="6M">6 months</option>
+                          <option value="12M">12 months</option>
+                        </select>
                       </div>
                     );
                   }
@@ -940,6 +983,58 @@ function IndicatorSettingsDialog({
                   <option value="7">7</option>
                   <option value="8">8</option>
                 </select>
+              </div>
+
+              <div className="tv-style-row">
+                <div
+                  className="tv-style-left"
+                  onClick={() => setLabelsOnPriceScale((v) => !v)}
+                >
+                  <div className={`tv-custom-checkbox ${labelsOnPriceScale ? "checked" : ""}`}>
+                    {labelsOnPriceScale && (
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="3">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                    )}
+                  </div>
+                  <span className="tv-checkbox-text">Labels on price scale</span>
+                </div>
+              </div>
+
+              <div className="tv-style-row">
+                <div
+                  className="tv-style-left"
+                  onClick={() => setValuesInStatusLine((v) => !v)}
+                >
+                  <div className={`tv-custom-checkbox ${valuesInStatusLine ? "checked" : ""}`}>
+                    {valuesInStatusLine && (
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="3">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                    )}
+                  </div>
+                  <span className="tv-checkbox-text">Values in status line</span>
+                </div>
+              </div>
+
+              {/* Input Values */}
+              <div className="tv-section-header" style={{ marginTop: "20px" }}>
+                INPUT VALUES
+              </div>
+              <div className="tv-style-row">
+                <div
+                  className="tv-style-left"
+                  onClick={() => setInputsInStatusLine((v) => !v)}
+                >
+                  <div className={`tv-custom-checkbox ${inputsInStatusLine ? "checked" : ""}`}>
+                    {inputsInStatusLine && (
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="3">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                    )}
+                  </div>
+                  <span className="tv-checkbox-text">Inputs in status line</span>
+                </div>
               </div>
             </div>
           )}

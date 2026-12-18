@@ -94,7 +94,7 @@ export interface PineAlertCondition {
 export interface PineInputDefinition {
   id: string;
   name: string;
-  type: "int" | "float" | "bool" | "color" | "string";
+  type: "int" | "float" | "bool" | "color" | "string" | "timeframe";
   defval: number | boolean | string;
   minval?: number;
   maxval?: number;
@@ -166,6 +166,9 @@ export interface ActiveIndicator {
   inputOverrides?: Record<string, number | boolean | string>;
   markerStyles?: Record<string, MarkerStyleConfig>;
   showPaneLabels?: boolean;
+  labelsOnPriceScale?: boolean;
+  valuesInStatusLine?: boolean;
+  inputsInStatusLine?: boolean;
   precision?: string;
   visibilityRules?: IndicatorVisibilityRules;
   diagnostics?: PineDiagnosticInfo;

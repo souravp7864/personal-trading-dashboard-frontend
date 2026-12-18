@@ -82,6 +82,24 @@ const DEFAULT_INDICATORS: ActiveIndicator[] = [
   },
 ];
 
+const DEFAULT_INDIAN_INDICATORS: ActiveIndicator[] = [
+  ...DEFAULT_INDICATORS,
+  {
+    instanceId: "default_indian_volume",
+    defId: "volume",
+    name: "Volume",
+    shortName: "Vol",
+    category: "volume",
+    visible: true,
+    params: { showMA: true, maPeriod: 20 },
+    colors: {
+      up: "rgba(38, 166, 154, 0.45)",
+      down: "rgba(239, 83, 80, 0.45)",
+      ma: "#2962ff",
+    },
+  },
+];
+
 function loadStored<T>(key: string, fallback: T): T {
   try {
     const saved = localStorage.getItem(key);
@@ -187,9 +205,14 @@ function AuthenticatedDashboard({
   const layoutIdKey = `${LAYOUT_ID_KEY}_${uid}`;
   const layoutSyncKey = `${LAYOUT_SYNC_KEY}_${uid}`;
   const panesKey = `${PANES_KEY}_${uid}`;
+  const indianPanesKey = `cryptoChart_indianPanes_${uid}`;
   const drawingsKey = useCallback(
     (sym: string) => `cryptoChart_drawings_${uid}_${sym}`,
     [uid]
+  );
+
+  const [marketMode, setMarketMode] = useState<MarketMode>(() =>
+    loadStored<MarketMode>(`cryptoChart_marketMode_${uid}`, "crypto")
   );
 
   const [layoutId, setLayoutId] = useState<string>(() =>
@@ -203,7 +226,7 @@ function AuthenticatedDashboard({
     return { ...DEFAULT_LAYOUT_SYNC, ...stored };
   });
 
-  const [panes, setPanes] = useState<ChartPaneConfig[]>(() => {
+  const [cryptoPanes, setCryptoPanes] = useState<ChartPaneConfig[]>(() => {
     const preset = getLayoutPreset(loadStored<string>(layoutIdKey, "1"));
     const savedPanes = loadStored<ChartPaneConfig[] | null>(panesKey, null);
     if (savedPanes && savedPanes.length > 0) {
@@ -237,6 +260,50 @@ function AuthenticatedDashboard({
       },
     ];
   });
+
+  const [indianPanes, setIndianPanes] = useState<ChartPaneConfig[]>(() => {
+    const preset = getLayoutPreset(loadStored<string>(layoutIdKey, "1"));
+    const savedPanes = loadStored<ChartPaneConfig[] | null>(indianPanesKey, null);
+    if (savedPanes && savedPanes.length > 0) {
+      const hydrated = savedPanes.map((p) => ({
+        ...p,
+        activeIndicators: (p.activeIndicators || []).map(hydrateIndicatorScript),
+      }));
+      if (hydrated.length >= preset.count) return hydrated.slice(0, preset.count);
+      const extra: ChartPaneConfig[] = [];
+      for (let i = hydrated.length; i < preset.count; i++) {
+        extra.push({
+          id: `pane_${i}_${Date.now()}`,
+          symbol: DEFAULT_INDIAN_WATCHLIST[i % DEFAULT_INDIAN_WATCHLIST.length],
+          interval: hydrated[0].interval,
+          chartType: hydrated[0].chartType,
+          activeIndicators: stripComputedIndicatorData(hydrated[0].activeIndicators),
+        });
+      }
+      return [...hydrated, ...extra];
+    }
+    return [
+      {
+        id: "pane_0",
+        symbol: "^NSEI",
+        interval: "5m",
+        chartType: loadStored<ChartType>(chartTypeKey, "candles"),
+        activeIndicators: DEFAULT_INDIAN_INDICATORS.map(hydrateIndicatorScript),
+      },
+    ];
+  });
+
+  const panes = marketMode === "indian" ? indianPanes : cryptoPanes;
+  const setPanes = useCallback(
+    (updater: ChartPaneConfig[] | ((prev: ChartPaneConfig[]) => ChartPaneConfig[])) => {
+      if (marketMode === "indian") {
+        setIndianPanes(updater);
+      } else {
+        setCryptoPanes(updater);
+      }
+    },
+    [marketMode]
+  );
 
   const [activePaneId, setActivePaneId] = useState<string>("pane_0");
 
@@ -286,9 +353,6 @@ function AuthenticatedDashboard({
   const [telegramModalOpen, setTelegramModalOpen] = useState(false);
   const [candles, setCandles] = useState<Candle[]>([]);
 
-  const [marketMode, setMarketMode] = useState<MarketMode>(() =>
-    loadStored<MarketMode>(`cryptoChart_marketMode_${uid}`, "crypto")
-  );
   const [watchlist, setWatchlist] = useState<string[]>(() =>
     loadStored<string[]>(watchlistKey, DEFAULT_WATCHLIST)
   );
@@ -345,6 +409,7 @@ function AuthenticatedDashboard({
           Boolean(ws.watchlist) ||
           Boolean(ws.indianWatchlist) ||
           Boolean(ws.panes && ws.panes.length > 0) ||
+          Boolean(ws.indianPanes && ws.indianPanes.length > 0) ||
           Boolean(ws.settings) ||
           Boolean(ws.layoutId) ||
           Boolean(ws.drawingsBySymbol) ||
@@ -360,39 +425,30 @@ function AuthenticatedDashboard({
           if (ws.layoutId) setLayoutId(ws.layoutId);
           if (ws.syncOptions) setSyncOptions({ ...DEFAULT_LAYOUT_SYNC, ...ws.syncOptions });
           if (ws.panes && ws.panes.length > 0) {
-            const targetMode = ws.marketMode || "crypto";
-            const targetIndList =
-              Array.isArray(ws.indianWatchlist) && ws.indianWatchlist.length > 0
-                ? ws.indianWatchlist
-                : DEFAULT_INDIAN_WATCHLIST;
             const targetCrypList =
               Array.isArray(ws.watchlist) && ws.watchlist.length > 0
                 ? ws.watchlist
                 : DEFAULT_WATCHLIST;
-
-            setPanes(
-              ws.panes.map((p) => {
-                const isInd =
+            setCryptoPanes(
+              ws.panes.map((p) => ({
+                ...p,
+                symbol:
                   p.symbol.endsWith(".NS") ||
                   p.symbol.endsWith(".BO") ||
-                  p.symbol.endsWith("1!") ||
-                  p.symbol.endsWith("2!") ||
                   p.symbol.startsWith("^NSE") ||
-                  p.symbol.startsWith("^BSE") ||
-                  p.symbol.startsWith("^CNX") ||
-                  p.symbol === "^CRSLDX";
-                let resolvedSym = p.symbol;
-                if (targetMode === "indian" && !isInd) {
-                  resolvedSym = targetIndList[0] || "^NSEI";
-                } else if (targetMode === "crypto" && isInd) {
-                  resolvedSym = targetCrypList[0] || "BTCUSDT";
-                }
-                return {
-                  ...p,
-                  symbol: resolvedSym,
-                  activeIndicators: (p.activeIndicators || []).map(hydrateIndicatorScript),
-                };
-              })
+                  p.symbol.startsWith("^BSE")
+                    ? targetCrypList[0] || "BTCUSDT"
+                    : p.symbol,
+                activeIndicators: (p.activeIndicators || []).map(hydrateIndicatorScript),
+              }))
+            );
+          }
+          if (ws.indianPanes && ws.indianPanes.length > 0) {
+            setIndianPanes(
+              ws.indianPanes.map((p) => ({
+                ...p,
+                activeIndicators: (p.activeIndicators || []).map(hydrateIndicatorScript),
+              }))
             );
           }
           if (ws.settings) {
@@ -423,7 +479,11 @@ function AuthenticatedDashboard({
       return;
     }
     const timer = window.setTimeout(() => {
-      const compactPanes = panes.map((p) => ({
+      const compactCryptoPanes = cryptoPanes.map((p) => ({
+        ...p,
+        activeIndicators: stripComputedIndicatorData(p.activeIndicators),
+      }));
+      const compactIndianPanes = indianPanes.map((p) => ({
         ...p,
         activeIndicators: stripComputedIndicatorData(p.activeIndicators),
       }));
@@ -433,7 +493,8 @@ function AuthenticatedDashboard({
         indianWatchlist,
         layoutId,
         syncOptions,
-        panes: compactPanes,
+        panes: compactCryptoPanes,
+        indianPanes: compactIndianPanes,
         settings,
         drawingsBySymbol,
         favorites,
@@ -449,7 +510,8 @@ function AuthenticatedDashboard({
     indianWatchlist,
     layoutId,
     syncOptions,
-    panes,
+    cryptoPanes,
+    indianPanes,
     settings,
     drawingsBySymbol,
     favorites,
@@ -524,11 +586,16 @@ function AuthenticatedDashboard({
 
   useEffect(() => {
     try {
-      const compactPanes = panes.map((p) => ({
+      const compactCryptoPanes = cryptoPanes.map((p) => ({
         ...p,
         activeIndicators: stripComputedIndicatorData(p.activeIndicators),
       }));
-      localStorage.setItem(panesKey, JSON.stringify(compactPanes));
+      const compactIndianPanes = indianPanes.map((p) => ({
+        ...p,
+        activeIndicators: stripComputedIndicatorData(p.activeIndicators),
+      }));
+      localStorage.setItem(panesKey, JSON.stringify(compactCryptoPanes));
+      localStorage.setItem(indianPanesKey, JSON.stringify(compactIndianPanes));
       localStorage.setItem(chartTypeKey, JSON.stringify(activePane.chartType));
       localStorage.setItem(
         indicatorsKey,
@@ -537,7 +604,7 @@ function AuthenticatedDashboard({
     } catch {
       /* ignore storage quota errors */
     }
-  }, [panes, activePane, panesKey, chartTypeKey, indicatorsKey]);
+  }, [cryptoPanes, indianPanes, activePane, panesKey, indianPanesKey, chartTypeKey, indicatorsKey]);
 
   useEffect(() => {
     localStorage.setItem(settingsKey, JSON.stringify(settings));
@@ -597,7 +664,7 @@ function AuthenticatedDashboard({
         })
       );
     },
-    [activePane.id, syncOptions.indicators]
+    [activePane.id, syncOptions.indicators, setPanes]
   );
 
   const handleSelectLayout = useCallback(
@@ -635,7 +702,7 @@ function AuthenticatedDashboard({
         return next;
       });
     },
-    [activePane, syncOptions.symbol, syncOptions.indicators, watchlist]
+    [activePane, syncOptions.symbol, syncOptions.indicators, watchlist, setPanes]
   );
 
   const handleToggleSync = useCallback(
@@ -696,7 +763,7 @@ function AuthenticatedDashboard({
         return next;
       });
     },
-    [activePane.id, activePane.symbol, activePane.interval, activePane.activeIndicators, activePane.chartType]
+    [activePane.id, activePane.symbol, activePane.interval, activePane.activeIndicators, activePane.chartType, setPanes]
   );
 
   const handleSyncCrosshair = useCallback(
@@ -749,29 +816,15 @@ function AuthenticatedDashboard({
         })
       );
     },
-    [symbol, syncOptions.symbol, activePane.id, drawingsKey, setActiveWatchlist]
+    [symbol, syncOptions.symbol, activePane.id, drawingsKey, setActiveWatchlist, setPanes]
   );
 
   const handleMarketModeChange = useCallback(
     (nextMode: MarketMode) => {
       if (nextMode === marketMode) return;
       setMarketMode(nextMode);
-      const isIndSym =
-        symbol.endsWith(".NS") ||
-        symbol.endsWith(".BO") ||
-        symbol.endsWith("1!") ||
-        symbol.endsWith("2!") ||
-        symbol.startsWith("^NSE") ||
-        symbol.startsWith("^BSE") ||
-        symbol.startsWith("^CNX") ||
-        symbol === "^CRSLDX";
-      if (nextMode === "indian" && !isIndSym) {
-        handleSymbolChange(indianWatchlist[0] || "^NSEI");
-      } else if (nextMode === "crypto" && isIndSym) {
-        handleSymbolChange(watchlist[0] || "BTCUSDT");
-      }
     },
-    [marketMode, symbol, indianWatchlist, watchlist, handleSymbolChange]
+    [marketMode]
   );
 
   const handleRemoveFromWatchlist = useCallback(
@@ -807,7 +860,7 @@ function AuthenticatedDashboard({
         })
       );
     },
-    [activePane.id]
+    [activePane.id, setPanes]
   );
 
   const handleIntervalChange = useCallback(
@@ -832,7 +885,7 @@ function AuthenticatedDashboard({
         })
       );
     },
-    [syncOptions.interval, activePane.id, candles]
+    [syncOptions.interval, activePane.id, candles, setPanes]
   );
 
   const handleChartTypeChange = useCallback(
@@ -845,7 +898,7 @@ function AuthenticatedDashboard({
         )
       );
     },
-    [activePane.id, syncOptions.chartType]
+    [activePane.id, syncOptions.chartType, setPanes]
   );
 
   const handleAddIndicator = useCallback((def: IndicatorDefinition) => {

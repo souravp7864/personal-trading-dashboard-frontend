@@ -1164,7 +1164,9 @@ export default function MainChart({
                 lineWidth,
                 lineStyle: lineStyleNum,
                 priceLineVisible: false,
-                ...(isLevelLine || ind.showPaneLabels === false ? { lastValueVisible: false } : {}),
+                ...(isLevelLine || ind.showPaneLabels === false || ind.labelsOnPriceScale === false
+                  ? { lastValueVisible: false }
+                  : {}),
                 ...(disableAutoscale
                   ? {
                       autoscaleInfoProvider: () => null,
@@ -1192,7 +1194,9 @@ export default function MainChart({
             lineWidth: (Math.max(1, Math.min(plot.lineWidth, 4)) as 1 | 2 | 3 | 4),
             lineStyle: plot.lineStyle === "dashed" ? 2 : plot.lineStyle === "dotted" ? 1 : 0,
             priceLineVisible: false,
-            ...(isLevelLine || ind.showPaneLabels === false ? { lastValueVisible: false } : {}),
+            ...(isLevelLine || ind.showPaneLabels === false || ind.labelsOnPriceScale === false
+              ? { lastValueVisible: false }
+              : {}),
             ...(disableAutoscale
               ? {
                   autoscaleInfoProvider: () => null,

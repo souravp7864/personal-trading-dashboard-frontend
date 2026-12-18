@@ -44,6 +44,8 @@ export function tokenizePineScript(input: string): Token[] {
   let pos = 0;
   let line = 1;
   let col = 1;
+  let parenDepth = 0;
+  let bracketDepth = 0;
 
   while (pos < input.length) {
     const char = input[pos];
@@ -63,9 +65,11 @@ export function tokenizePineScript(input: string): Token[] {
       continue;
     }
 
-    // 3. Newline
+    // 3. Newline (suppress inside parentheses/brackets to support multiline calls)
     if (char === "\n") {
-      tokens.push({ type: "NEWLINE", value: "\n", line, col });
+      if (parenDepth === 0 && bracketDepth === 0) {
+        tokens.push({ type: "NEWLINE", value: "\n", line, col });
+      }
       pos++;
       line++;
       col = 1;
@@ -233,24 +237,28 @@ export function tokenizePineScript(input: string): Token[] {
       continue;
     }
     if (char === "(") {
+      parenDepth++;
       tokens.push({ type: "LPAREN", value: "(", line, col });
       pos++;
       col++;
       continue;
     }
     if (char === ")") {
+      if (parenDepth > 0) parenDepth--;
       tokens.push({ type: "RPAREN", value: ")", line, col });
       pos++;
       col++;
       continue;
     }
     if (char === "[") {
+      bracketDepth++;
       tokens.push({ type: "LBRACKET", value: "[", line, col });
       pos++;
       col++;
       continue;
     }
     if (char === "]") {
+      if (bracketDepth > 0) bracketDepth--;
       tokens.push({ type: "RBRACKET", value: "]", line, col });
       pos++;
       col++;

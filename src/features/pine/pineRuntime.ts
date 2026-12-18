@@ -63,7 +63,7 @@ export interface PineAlertCondition {
 export interface PineInputDef {
   id: string;
   name: string;
-  type: "int" | "float" | "bool" | "color" | "string";
+  type: "int" | "float" | "bool" | "color" | "string" | "timeframe";
   defval: number | boolean | string;
   minval?: number;
   maxval?: number;
@@ -354,6 +354,11 @@ export class PineRuntime {
 
     this.scope.set("syminfo.ticker", "BTCUSDT");
     this.scope.set("syminfo.tickerid", "BINANCE:BTCUSDT");
+    this.scope.set("barmerge.lookahead_on", "lookahead_on");
+    this.scope.set("barmerge.lookahead_off", "lookahead_off");
+    this.scope.set("plot.style_line", "line");
+    this.scope.set("plot.style_stepline", "step");
+    this.scope.set("plot.style_histogram", "histogram");
   }
 
   private executeBlock(statements: StatementNode[]) {
@@ -717,9 +722,10 @@ export class PineRuntime {
           ? titleVal
           : `Input ${this.inputs.length + 1}`;
 
-      let type: "int" | "float" | "bool" | "color" | "string" = "int";
+      let type: "int" | "float" | "bool" | "color" | "string" | "timeframe" = "int";
       if (callee === "input.bool" || typeof def === "boolean") type = "bool";
       else if (callee === "input.color") type = "color";
+      else if (callee === "input.timeframe") type = "timeframe";
       else if (callee === "input.string" || typeof def === "string")
         type = "string";
       else if (callee === "input.float") type = "float";
@@ -1400,6 +1406,14 @@ export class PineRuntime {
     // Resample candles into higher timeframe bars
     const resampled = this.resampleCandles(tf);
     const subRuntime = new PineRuntime(resampled, { timeframe: tf, version: this.version });
+
+    if (exprNode.type === "ArrayLiteral") {
+      return exprNode.elements.map((el) => {
+        const subVal = subRuntime.evalExpression(el);
+        return this.broadcastToCandles(resampled, subVal);
+      }) as unknown as PineValue;
+    }
+
     const subVal = subRuntime.evalExpression(exprNode);
 
     // Broadcast resampled result back to original candle timeframe using step interpolation
@@ -1427,12 +1441,29 @@ export class PineRuntime {
       const d = new Date(timeSec * 1000);
       return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000;
     }
+    if (tf === "3m" || tf === "3mo") {
+      const d = new Date(timeSec * 1000);
+      const qMonth = Math.floor(d.getUTCMonth() / 3) * 3;
+      return Date.UTC(d.getUTCFullYear(), qMonth, 1) / 1000;
+    }
+    if (tf === "6m" || tf === "6mo") {
+      const d = new Date(timeSec * 1000);
+      const hMonth = Math.floor(d.getUTCMonth() / 6) * 6;
+      return Date.UTC(d.getUTCFullYear(), hMonth, 1) / 1000;
+    }
+    if (tf === "12m" || tf === "1y") {
+      const d = new Date(timeSec * 1000);
+      return Date.UTC(d.getUTCFullYear(), 0, 1) / 1000;
+    }
     let intervalSeconds = 3600;
     if (tf === "1" || tf === "1m") intervalSeconds = 60;
     else if (tf === "5" || tf === "5m") intervalSeconds = 300;
     else if (tf === "15" || tf === "15m") intervalSeconds = 900;
     else if (tf === "30" || tf === "30m") intervalSeconds = 1800;
+    else if (tf === "45" || tf === "45m") intervalSeconds = 2700;
     else if (tf === "60" || tf === "1h" || tf === "h") intervalSeconds = 3600;
+    else if (tf === "120" || tf === "2h") intervalSeconds = 7200;
+    else if (tf === "180" || tf === "3h") intervalSeconds = 10800;
     else if (tf === "240" || tf === "4h") intervalSeconds = 14400;
     else if (tf === "d" || tf === "1d") intervalSeconds = 86400;
     return Math.floor(timeSec / intervalSeconds) * intervalSeconds;

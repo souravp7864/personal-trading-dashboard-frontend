@@ -21,7 +21,8 @@ const ActiveIndicatorsLegend = memo(function ActiveIndicatorsLegend({
   return (
     <div className="active-indicators-legend">
       {!collapsed && indicators.map((ind) => {
-        const paramStr = Object.values(ind.params).join(", ");
+        const showInputs = ind.inputsInStatusLine !== false;
+        const paramStr = showInputs ? Object.values(ind.params).join(", ") : "";
         const primaryColor =
           ind.colors.line ||
           ind.colors.middle ||
