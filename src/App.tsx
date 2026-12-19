@@ -523,12 +523,13 @@ function AuthenticatedDashboard({
             setIndianSyncOptions({ ...DEFAULT_LAYOUT_SYNC, ...ws.indianSyncOptions });
           }
           if (ws.panes && ws.panes.length > 0) {
+            const cryptoPreset = getLayoutPreset(ws.layoutId || "1");
             const targetCrypList =
               Array.isArray(ws.watchlist) && ws.watchlist.length > 0
                 ? ws.watchlist
                 : DEFAULT_WATCHLIST;
             setCryptoPanes(
-              ws.panes.map((p) => ({
+              ws.panes.slice(0, Math.max(1, cryptoPreset.count)).map((p) => ({
                 ...p,
                 symbol:
                   p.symbol.endsWith(".NS") ||
@@ -542,12 +543,21 @@ function AuthenticatedDashboard({
             );
           }
           if (ws.indianPanes && ws.indianPanes.length > 0) {
+            const fallbackIndianLayoutId =
+              ws.indianLayoutId ||
+              (ws.layoutId && getLayoutPreset(ws.layoutId).count === ws.indianPanes.length
+                ? ws.layoutId
+                : "1");
+            if (!ws.indianLayoutId && fallbackIndianLayoutId !== "1") {
+              setIndianLayoutId(fallbackIndianLayoutId);
+            }
+            const indianPreset = getLayoutPreset(fallbackIndianLayoutId);
             const targetIndianList =
               Array.isArray(ws.indianWatchlist) && ws.indianWatchlist.length > 0
                 ? ws.indianWatchlist
                 : DEFAULT_INDIAN_WATCHLIST;
             setIndianPanes(
-              ws.indianPanes.map((p, idx) => {
+              ws.indianPanes.slice(0, Math.max(1, indianPreset.count)).map((p, idx) => {
                 const isIndianSym =
                   p.symbol.endsWith(".NS") ||
                   p.symbol.endsWith(".BO") ||
@@ -1239,13 +1249,13 @@ function AuthenticatedDashboard({
       {/* Main Chart Grid (Single or Multi-Chart Layout) */}
       <div className="chart-and-bottom-wrapper">
         <div
-          className={`multi-chart-grid ${panes.length > 1 ? "is-multi" : ""}`}
+          className={`multi-chart-grid ${Math.min(panes.length, activePreset.count) > 1 ? "is-multi" : ""}`}
           style={{
             gridTemplateColumns: `repeat(${activePreset.cols}, minmax(0, 1fr))`,
             gridTemplateRows: `repeat(${activePreset.rows}, minmax(0, 1fr))`,
           }}
         >
-          {panes.map((pane, idx) => {
+          {panes.slice(0, activePreset.count).map((pane, idx) => {
             const cell = activePreset.cells[idx] ?? {
               colStart: 1,
               colSpan: 1,
@@ -1268,7 +1278,7 @@ function AuthenticatedDashboard({
                 <MainChart
                   paneId={pane.id}
                   isActivePane={pane.id === activePane.id}
-                  isMultiPane={panes.length > 1}
+                  isMultiPane={Math.min(panes.length, activePreset.count) > 1}
                   onSelectPane={() => setActivePaneId(pane.id)}
                   onSyncCrosshair={syncOptions.crosshair ? handleSyncCrosshair : undefined}
                   syncedCrosshairTime={syncOptions.crosshair ? syncedCrosshairTime : null}
