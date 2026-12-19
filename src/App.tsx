@@ -33,6 +33,14 @@ import {
   type SavedPineScript,
 } from "./services/pineScriptsApi";
 import { fetchWorkspace, saveWorkspace } from "./services/workspaceApi";
+import {
+  DEFAULT_LIQUIDITY_SETTINGS,
+  fetchLiquiditySettings,
+  saveLiquiditySettings,
+  type LiquidityHeatmapResponse,
+  type LiquidityHeatmapSettings,
+} from "./services/liquidityHeatmapApi";
+import LiquidityHeatmapSettingsModal from "./components/LiquidityHeatmapSettingsModal";
 import { useSignalNotificationMonitor } from "./features/telegram/useSignalNotificationMonitor";
 import {
   type ChartSettings,
@@ -203,7 +211,9 @@ function AuthenticatedDashboard({
   const indicatorsKey = `${INDICATORS_KEY}_${uid}`;
   const settingsKey = `${SETTINGS_KEY}_${uid}`;
   const layoutIdKey = `${LAYOUT_ID_KEY}_${uid}`;
+  const indianLayoutIdKey = `${LAYOUT_ID_KEY}_indian_${uid}`;
   const layoutSyncKey = `${LAYOUT_SYNC_KEY}_${uid}`;
+  const indianLayoutSyncKey = `${LAYOUT_SYNC_KEY}_indian_${uid}`;
   const panesKey = `${PANES_KEY}_${uid}`;
   const indianPanesKey = `cryptoChart_indianPanes_${uid}`;
   const drawingsKey = useCallback(
@@ -215,16 +225,46 @@ function AuthenticatedDashboard({
     loadStored<MarketMode>(`cryptoChart_marketMode_${uid}`, "crypto")
   );
 
-  const [layoutId, setLayoutId] = useState<string>(() =>
+  const [cryptoLayoutId, setCryptoLayoutId] = useState<string>(() =>
     loadStored<string>(layoutIdKey, "1")
   );
-  const [syncOptions, setSyncOptions] = useState<LayoutSyncOptions>(() => {
+  const [indianLayoutId, setIndianLayoutId] = useState<string>(() =>
+    loadStored<string>(indianLayoutIdKey, "1")
+  );
+  const layoutId = marketMode === "indian" ? indianLayoutId : cryptoLayoutId;
+  const setLayoutId = useCallback(
+    (next: string) => {
+      if (marketMode === "indian") {
+        setIndianLayoutId(next);
+      } else {
+        setCryptoLayoutId(next);
+      }
+    },
+    [marketMode]
+  );
+
+  const [cryptoSyncOptions, setCryptoSyncOptions] = useState<LayoutSyncOptions>(() => {
     const stored = loadStored<Partial<LayoutSyncOptions>>(layoutSyncKey, {});
     if (stored.indicators === undefined && stored.chartType === undefined) {
       return { ...DEFAULT_LAYOUT_SYNC, ...stored, crosshair: false };
     }
     return { ...DEFAULT_LAYOUT_SYNC, ...stored };
   });
+  const [indianSyncOptions, setIndianSyncOptions] = useState<LayoutSyncOptions>(() => {
+    const stored = loadStored<Partial<LayoutSyncOptions>>(indianLayoutSyncKey, {});
+    return { ...DEFAULT_LAYOUT_SYNC, ...stored };
+  });
+  const syncOptions = marketMode === "indian" ? indianSyncOptions : cryptoSyncOptions;
+  const setSyncOptions = useCallback(
+    (updater: LayoutSyncOptions | ((prev: LayoutSyncOptions) => LayoutSyncOptions)) => {
+      if (marketMode === "indian") {
+        setIndianSyncOptions(updater);
+      } else {
+        setCryptoSyncOptions(updater);
+      }
+    },
+    [marketMode]
+  );
 
   const [cryptoPanes, setCryptoPanes] = useState<ChartPaneConfig[]>(() => {
     const preset = getLayoutPreset(loadStored<string>(layoutIdKey, "1"));
@@ -262,7 +302,7 @@ function AuthenticatedDashboard({
   });
 
   const [indianPanes, setIndianPanes] = useState<ChartPaneConfig[]>(() => {
-    const preset = getLayoutPreset(loadStored<string>(layoutIdKey, "1"));
+    const preset = getLayoutPreset(loadStored<string>(indianLayoutIdKey, "1"));
     const savedPanes = loadStored<ChartPaneConfig[] | null>(indianPanesKey, null);
     if (savedPanes && savedPanes.length > 0) {
       const hydrated = savedPanes.map((p) => ({
@@ -329,6 +369,37 @@ function AuthenticatedDashboard({
   } | null>(null);
 
   const [activeDrawingTool, setActiveDrawingTool] = useState<DrawingType>("cursor");
+  const [activeIconGlyph, setActiveIconGlyph] = useState<string>("★");
+  const [magnetEnabled, setMagnetEnabled] = useState(false);
+  const [stayInDrawingMode, setStayInDrawingMode] = useState(false);
+  const [lockAllDrawings, setLockAllDrawings] = useState(false);
+  const [hideAllDrawings, setHideAllDrawings] = useState(false);
+  const [liquiditySettings, setLiquiditySettings] = useState<LiquidityHeatmapSettings>(
+    DEFAULT_LIQUIDITY_SETTINGS
+  );
+  const [liquidityData, setLiquidityData] = useState<LiquidityHeatmapResponse | null>(null);
+  const [liquidityModalOpen, setLiquidityModalOpen] = useState(false);
+
+  useEffect(() => {
+    fetchLiquiditySettings()
+      .then((s) => setLiquiditySettings({ ...DEFAULT_LIQUIDITY_SETTINGS, ...s }))
+      .catch(() => {
+        /* use defaults */
+      });
+  }, []);
+
+  const handleUpdateLiquiditySettings = useCallback(
+    (patch: Partial<LiquidityHeatmapSettings>) => {
+      setLiquiditySettings((prev) => {
+        const next = { ...prev, ...patch };
+        saveLiquiditySettings(next).catch(() => {
+          /* ignore network error */
+        });
+        return next;
+      });
+    },
+    []
+  );
   const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
   const [drawingsBySymbol, setDrawingsBySymbol] = useState<Record<string, ChartDrawing[]>>(
     () => ({
@@ -378,13 +449,33 @@ function AuthenticatedDashboard({
     };
   });
 
-  // ── Real-Time Telegram & Browser Push Signal Monitor (Active + Watchlist) ──
+  const cryptoMonitorConfig = useMemo(
+    () => ({
+      watchlist,
+      indicators: cryptoPanes[0]?.activeIndicators ?? [],
+      interval: cryptoPanes[0]?.interval ?? "1h",
+    }),
+    [watchlist, cryptoPanes]
+  );
+
+  const indianMonitorConfig = useMemo(
+    () => ({
+      watchlist: indianWatchlist,
+      indicators: indianPanes[0]?.activeIndicators ?? [],
+      interval: indianPanes[0]?.interval ?? "5m",
+    }),
+    [indianWatchlist, indianPanes]
+  );
+
+  // ── Real-Time Telegram & Browser Push Signal Monitor (Crypto + Indian separate, same gateway) ──
   useSignalNotificationMonitor({
     symbol,
     interval,
     candles,
     activeIndicators,
     watchlist,
+    cryptoConfig: cryptoMonitorConfig,
+    indianConfig: indianMonitorConfig,
     browserNotificationsEnabled: settings.alertPopupEnabled,
   });
   const [ticker, setTicker] = useState<Ticker24h | null>(null);
@@ -412,6 +503,7 @@ function AuthenticatedDashboard({
           Boolean(ws.indianPanes && ws.indianPanes.length > 0) ||
           Boolean(ws.settings) ||
           Boolean(ws.layoutId) ||
+          Boolean(ws.indianLayoutId) ||
           Boolean(ws.drawingsBySymbol) ||
           Boolean(ws.favorites);
 
@@ -422,8 +514,14 @@ function AuthenticatedDashboard({
           if (Array.isArray(ws.indianWatchlist)) {
             setIndianWatchlist(ws.indianWatchlist);
           }
-          if (ws.layoutId) setLayoutId(ws.layoutId);
-          if (ws.syncOptions) setSyncOptions({ ...DEFAULT_LAYOUT_SYNC, ...ws.syncOptions });
+          if (ws.layoutId) setCryptoLayoutId(ws.layoutId);
+          if (ws.indianLayoutId) setIndianLayoutId(ws.indianLayoutId);
+          if (ws.syncOptions) {
+            setCryptoSyncOptions({ ...DEFAULT_LAYOUT_SYNC, ...ws.syncOptions });
+          }
+          if (ws.indianSyncOptions) {
+            setIndianSyncOptions({ ...DEFAULT_LAYOUT_SYNC, ...ws.indianSyncOptions });
+          }
           if (ws.panes && ws.panes.length > 0) {
             const targetCrypList =
               Array.isArray(ws.watchlist) && ws.watchlist.length > 0
@@ -444,11 +542,25 @@ function AuthenticatedDashboard({
             );
           }
           if (ws.indianPanes && ws.indianPanes.length > 0) {
+            const targetIndianList =
+              Array.isArray(ws.indianWatchlist) && ws.indianWatchlist.length > 0
+                ? ws.indianWatchlist
+                : DEFAULT_INDIAN_WATCHLIST;
             setIndianPanes(
-              ws.indianPanes.map((p) => ({
-                ...p,
-                activeIndicators: (p.activeIndicators || []).map(hydrateIndicatorScript),
-              }))
+              ws.indianPanes.map((p, idx) => {
+                const isIndianSym =
+                  p.symbol.endsWith(".NS") ||
+                  p.symbol.endsWith(".BO") ||
+                  p.symbol.startsWith("^NSE") ||
+                  p.symbol.startsWith("^BSE");
+                return {
+                  ...p,
+                  symbol: isIndianSym
+                    ? p.symbol
+                    : targetIndianList[idx % targetIndianList.length] || "^NSEI",
+                  activeIndicators: (p.activeIndicators || []).map(hydrateIndicatorScript),
+                };
+              })
             );
           }
           if (ws.settings) {
@@ -491,8 +603,10 @@ function AuthenticatedDashboard({
         marketMode,
         watchlist,
         indianWatchlist,
-        layoutId,
-        syncOptions,
+        layoutId: cryptoLayoutId,
+        indianLayoutId,
+        syncOptions: cryptoSyncOptions,
+        indianSyncOptions,
         panes: compactCryptoPanes,
         indianPanes: compactIndianPanes,
         settings,
@@ -508,8 +622,10 @@ function AuthenticatedDashboard({
     marketMode,
     watchlist,
     indianWatchlist,
-    layoutId,
-    syncOptions,
+    cryptoLayoutId,
+    indianLayoutId,
+    cryptoSyncOptions,
+    indianSyncOptions,
     cryptoPanes,
     indianPanes,
     settings,
@@ -577,12 +693,20 @@ function AuthenticatedDashboard({
   }, [indianWatchlist, uid]);
 
   useEffect(() => {
-    localStorage.setItem(layoutIdKey, JSON.stringify(layoutId));
-  }, [layoutId, layoutIdKey]);
+    localStorage.setItem(layoutIdKey, JSON.stringify(cryptoLayoutId));
+  }, [cryptoLayoutId, layoutIdKey]);
 
   useEffect(() => {
-    localStorage.setItem(layoutSyncKey, JSON.stringify(syncOptions));
-  }, [syncOptions, layoutSyncKey]);
+    localStorage.setItem(indianLayoutIdKey, JSON.stringify(indianLayoutId));
+  }, [indianLayoutId, indianLayoutIdKey]);
+
+  useEffect(() => {
+    localStorage.setItem(layoutSyncKey, JSON.stringify(cryptoSyncOptions));
+  }, [cryptoSyncOptions, layoutSyncKey]);
+
+  useEffect(() => {
+    localStorage.setItem(indianLayoutSyncKey, JSON.stringify(indianSyncOptions));
+  }, [indianSyncOptions, indianLayoutSyncKey]);
 
   useEffect(() => {
     try {
@@ -680,10 +804,13 @@ function AuthenticatedDashboard({
           return sliced;
         }
         const next = [...prev];
+        const fallbackList =
+          marketMode === "indian" ? DEFAULT_INDIAN_WATCHLIST : DEFAULT_WATCHLIST;
+        const sourceList = activeWatchlist.length > 0 ? activeWatchlist : fallbackList;
         for (let i = prev.length; i < preset.count; i++) {
           const sym = syncOptions.symbol
             ? activePane.symbol
-            : watchlist[i % watchlist.length] || DEFAULT_WATCHLIST[i % DEFAULT_WATCHLIST.length];
+            : sourceList[i % sourceList.length] || fallbackList[i % fallbackList.length];
           next.push({
             id: `pane_${i}_${Date.now()}`,
             symbol: sym,
@@ -702,7 +829,15 @@ function AuthenticatedDashboard({
         return next;
       });
     },
-    [activePane, syncOptions.symbol, syncOptions.indicators, watchlist, setPanes]
+    [
+      activePane,
+      syncOptions.symbol,
+      syncOptions.indicators,
+      marketMode,
+      activeWatchlist,
+      setLayoutId,
+      setPanes,
+    ]
   );
 
   const handleToggleSync = useCallback(
@@ -763,7 +898,7 @@ function AuthenticatedDashboard({
         return next;
       });
     },
-    [activePane.id, activePane.symbol, activePane.interval, activePane.activeIndicators, activePane.chartType, setPanes]
+    [activePane.id, activePane.symbol, activePane.interval, activePane.activeIndicators, activePane.chartType, setPanes, setSyncOptions]
   );
 
   const handleSyncCrosshair = useCallback(
@@ -1034,9 +1169,10 @@ function AuthenticatedDashboard({
   }, [symbol]);
 
   const handleFinishDrawingTool = useCallback(() => {
-    // Return to cursor mode after drawing a tool
-    setActiveDrawingTool("cursor");
-  }, []);
+    if (!stayInDrawingMode) {
+      setActiveDrawingTool("cursor");
+    }
+  }, [stayInDrawingMode]);
 
   // ── Layout ───────────────────────────────────────────────────────
   return (
@@ -1071,9 +1207,27 @@ function AuthenticatedDashboard({
       {/* Left Drawing Toolbar */}
       <DrawingToolbar
         activeTool={activeDrawingTool}
+        activeIconGlyph={activeIconGlyph}
         drawingsCount={drawings.length}
         hasSelectedDrawing={selectedDrawingId !== null}
-        onSelectTool={setActiveDrawingTool}
+        magnetEnabled={magnetEnabled}
+        stayInDrawingMode={stayInDrawingMode}
+        lockAllDrawings={lockAllDrawings}
+        hideAllDrawings={hideAllDrawings}
+        onSelectTool={(tool, glyph) => {
+          setActiveDrawingTool(tool);
+          if (glyph) setActiveIconGlyph(glyph);
+        }}
+        onToggleMagnet={() => setMagnetEnabled((v) => !v)}
+        onToggleStayInMode={() => setStayInDrawingMode((v) => !v)}
+        onToggleLockAll={() => {
+          setLockAllDrawings((v) => !v);
+          setSelectedDrawingId(null);
+        }}
+        onToggleHideAll={() => {
+          setHideAllDrawings((v) => !v);
+          setSelectedDrawingId(null);
+        }}
         onDeleteSelected={() => {
           if (selectedDrawingId) {
             handleDeleteDrawing(selectedDrawingId);
@@ -1126,10 +1280,16 @@ function AuthenticatedDashboard({
                   settings={settings}
                   activeIndicators={pane.activeIndicators}
                   activeTool={pane.id === activePane.id ? activeDrawingTool : "cursor"}
+                  activeIconGlyph={activeIconGlyph}
+                  magnetEnabled={magnetEnabled}
+                  lockAllDrawings={lockAllDrawings}
+                  hideAllDrawings={hideAllDrawings}
                   drawings={paneDrawings}
                   onCandlesUpdate={(c) =>
                     handleCandlesUpdateForPane(pane.id, pane.interval, c)
                   }
+                  liquiditySettings={liquiditySettings}
+                  onLiquidityDataUpdate={setLiquidityData}
                   onAddDrawing={(d) => handleAddDrawing(d, pane.symbol)}
                   selectedDrawingId={pane.id === activePane.id ? selectedDrawingId : null}
                   onSelectDrawing={setSelectedDrawingId}
@@ -1153,7 +1313,11 @@ function AuthenticatedDashboard({
                   }
                   onEditIndicator={(ind) => {
                     setActivePaneId(pane.id);
-                    setEditingIndicator(ind);
+                    if (ind.defId === "liquidity_heatmap") {
+                      setLiquidityModalOpen(true);
+                    } else {
+                      setEditingIndicator(ind);
+                    }
                   }}
                 />
               </div>
@@ -1247,8 +1411,20 @@ function AuthenticatedDashboard({
         }}
         onEditIndicator={(ind) => {
           setIndicatorModalOpen(false);
-          setEditingIndicator(ind);
+          if (ind.defId === "liquidity_heatmap") {
+            setLiquidityModalOpen(true);
+          } else {
+            setEditingIndicator(ind);
+          }
         }}
+      />
+
+      <LiquidityHeatmapSettingsModal
+        open={liquidityModalOpen}
+        settings={liquiditySettings}
+        latestData={liquidityData}
+        onChange={handleUpdateLiquiditySettings}
+        onClose={() => setLiquidityModalOpen(false)}
       />
 
       <IndicatorSettingsModal

@@ -7,13 +7,40 @@ import { executePineScript } from "../pine/pineEngine";
 import { getTimeframeSeconds } from "../pine/pineRuntime";
 import { hydrateIndicatorScript } from "../indicators/indicatorPersistence";
 
+interface MarketMonitorConfig {
+  watchlist: string[];
+  indicators: ActiveIndicator[];
+  interval: Interval;
+}
+
 interface SignalMonitorProps {
   symbol: string;
   interval: Interval;
   candles: Candle[];
   activeIndicators: ActiveIndicator[];
   watchlist?: string[];
+  cryptoConfig?: MarketMonitorConfig;
+  indianConfig?: MarketMonitorConfig;
   browserNotificationsEnabled?: boolean;
+}
+
+function isIndianSymbol(symbol: string): boolean {
+  const clean = symbol.toUpperCase().trim();
+  return (
+    clean.endsWith(".NS") ||
+    clean.endsWith(".BO") ||
+    clean.startsWith("^NSE") ||
+    clean.startsWith("^BSE") ||
+    clean.startsWith("^CNX")
+  );
+}
+
+function resolveExchange(symbol: string, marketType: "crypto" | "indian"): string {
+  if (marketType === "indian") {
+    const clean = symbol.toUpperCase().trim();
+    return clean.endsWith(".BO") || clean.startsWith("^BSE") ? "BSE" : "NSE";
+  }
+  return "BINANCE";
 }
 
 function showBrowserPushNotification(
@@ -37,6 +64,7 @@ function showBrowserPushNotification(
 
 function dispatchSignalsForMarket(params: {
   marketSymbol: string;
+  marketType: "crypto" | "indian";
   marketInterval: Interval;
   marketCandles: Candle[];
   indicators: {
@@ -51,12 +79,14 @@ function dispatchSignalsForMarket(params: {
 }) {
   const {
     marketSymbol,
+    marketType,
     marketInterval,
     marketCandles,
     indicators,
     dispatchedKeys,
     browserNotificationsEnabled,
   } = params;
+  const exchange = resolveExchange(marketSymbol, marketType);
 
   if (!marketCandles || marketCandles.length === 0 || indicators.length === 0) {
     return;
@@ -95,7 +125,7 @@ function dispatchSignalsForMarket(params: {
 
         const signalType: "BUY" | "SELL" = isBuy ? "BUY" : "SELL";
 
-        const clientKey = `${marketSymbol}:${marketInterval}:${ind.instanceId}:${signalType}:${confirmedCandle.time}`;
+        const clientKey = `${marketType}:${marketSymbol}:${marketInterval}:${ind.instanceId}:${signalType}:${confirmedCandle.time}`;
         if (dispatchedKeys.has(clientKey)) return;
         dispatchedKeys.add(clientKey);
 
@@ -116,7 +146,8 @@ function dispatchSignalsForMarket(params: {
           timeframe: marketInterval.toUpperCase(),
           candleTime: confirmedCandle.time,
           indicatorName: ind.name,
-          exchange: "BINANCE",
+          exchange,
+          marketType,
         }).catch((err) => {
           console.error("[SignalMonitor] Notification error:", err);
         });
@@ -137,7 +168,7 @@ function dispatchSignalsForMarket(params: {
         if (!isBuy && !isSell) return;
 
         const signalType: "BUY" | "SELL" = isBuy ? "BUY" : "SELL";
-        const clientKey = `${marketSymbol}:${marketInterval}:${ind.instanceId}:${signalType}:${confirmedCandle.time}`;
+        const clientKey = `${marketType}:${marketSymbol}:${marketInterval}:${ind.instanceId}:${signalType}:${confirmedCandle.time}`;
         if (dispatchedKeys.has(clientKey)) return;
         dispatchedKeys.add(clientKey);
 
@@ -158,7 +189,8 @@ function dispatchSignalsForMarket(params: {
           timeframe: marketInterval.toUpperCase(),
           candleTime: confirmedCandle.time,
           indicatorName: ind.name,
-          exchange: "BINANCE",
+          exchange,
+          marketType,
         }).catch((err) => {
           console.error("[SignalMonitor] Alert notification error:", err);
         });
@@ -178,6 +210,8 @@ export function useSignalNotificationMonitor({
   candles,
   activeIndicators,
   watchlist = [],
+  cryptoConfig,
+  indianConfig,
   browserNotificationsEnabled = true,
 }: SignalMonitorProps) {
   const dispatchedKeysRef = useRef<Set<string>>(new Set());
@@ -198,8 +232,10 @@ export function useSignalNotificationMonitor({
 
   // 1. Immediate check for the active chart's loaded/live candles
   useEffect(() => {
+    const activeMarketType: "crypto" | "indian" = isIndianSymbol(symbol) ? "indian" : "crypto";
     dispatchSignalsForMarket({
       marketSymbol: symbol,
+      marketType: activeMarketType,
       marketInterval: interval,
       marketCandles: candles,
       indicators: activeIndicators.map((ind) => ({
@@ -214,28 +250,31 @@ export function useSignalNotificationMonitor({
     });
   }, [symbol, interval, candles, activeIndicators, browserNotificationsEnabled]);
 
-  // 2. Background scanner for ALL markets in the Watchlist
-  useEffect(() => {
-    const pineIndicators = activeIndicators
-      .map(hydrateIndicatorScript)
-      .filter((ind) => ind.visible && Boolean(ind.pineScript));
+  const scanHelper = useRef(
+    async (
+      marketType: "crypto" | "indian",
+      targetWatchlist: string[],
+      targetIndicators: ActiveIndicator[],
+      targetInterval: Interval,
+      pushEnabled: boolean,
+      isCancelled: () => boolean
+    ) => {
+      const pineIndicators = targetIndicators
+        .map(hydrateIndicatorScript)
+        .filter((ind) => ind.visible && Boolean(ind.pineScript));
+      if (targetWatchlist.length === 0 || pineIndicators.length === 0) return;
 
-    if (watchlist.length === 0 || pineIndicators.length === 0) return;
-
-    let cancelled = false;
-
-    async function scanWatchlist() {
-      const markets = Array.from(new Set(watchlist));
+      const markets = Array.from(new Set(targetWatchlist));
       await Promise.allSettled(
         markets.map(async (marketSymbol) => {
           try {
-            const marketCandles = await fetchKlines(marketSymbol, interval, 300);
-            if (cancelled || marketCandles.length === 0) return;
+            const marketCandles = await fetchKlines(marketSymbol, targetInterval, 300);
+            if (isCancelled() || marketCandles.length === 0) return;
 
             const evaluated = pineIndicators.map((ind) => {
               try {
                 const res = executePineScript(ind.pineScript!, marketCandles, {
-                  timeframe: interval,
+                  timeframe: targetInterval,
                   inputOverrides: ind.inputOverrides,
                 });
                 const mergedAlerts = res.alerts.map((a) => {
@@ -264,11 +303,12 @@ export function useSignalNotificationMonitor({
 
             dispatchSignalsForMarket({
               marketSymbol,
-              marketInterval: interval,
+              marketType,
+              marketInterval: targetInterval,
               marketCandles,
               indicators: evaluated,
               dispatchedKeys: dispatchedKeysRef.current,
-              browserNotificationsEnabled,
+              browserNotificationsEnabled: pushEnabled,
             });
           } catch {
             /* skip failed market fetch */
@@ -276,13 +316,56 @@ export function useSignalNotificationMonitor({
         })
       );
     }
+  );
 
-    scanWatchlist();
-    const timerId = window.setInterval(scanWatchlist, 60_000);
+  // 2. Separate background scanner for Crypto Watchlist + Crypto Indicators
+  const cWatchlist = cryptoConfig?.watchlist ?? watchlist;
+  const cIndicators = cryptoConfig?.indicators ?? activeIndicators;
+  const cInterval = cryptoConfig?.interval ?? interval;
 
+  useEffect(() => {
+    let cancelled = false;
+    const run = () => {
+      scanHelper.current(
+        "crypto",
+        cWatchlist,
+        cIndicators,
+        cInterval,
+        browserNotificationsEnabled,
+        () => cancelled
+      );
+    };
+    run();
+    const timerId = window.setInterval(run, 60_000);
     return () => {
       cancelled = true;
       window.clearInterval(timerId);
     };
-  }, [watchlist, interval, activeIndicators, browserNotificationsEnabled]);
+  }, [cWatchlist, cIndicators, cInterval, browserNotificationsEnabled]);
+
+  // 3. Separate background scanner for Indian Market Watchlist + Indian Market Indicators
+  const iWatchlist = indianConfig?.watchlist;
+  const iIndicators = indianConfig?.indicators;
+  const iInterval = indianConfig?.interval;
+
+  useEffect(() => {
+    if (!iWatchlist || !iIndicators || !iInterval || iWatchlist.length === 0) return;
+    let cancelled = false;
+    const run = () => {
+      scanHelper.current(
+        "indian",
+        iWatchlist,
+        iIndicators,
+        iInterval,
+        browserNotificationsEnabled,
+        () => cancelled
+      );
+    };
+    run();
+    const timerId = window.setInterval(run, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timerId);
+    };
+  }, [iWatchlist, iIndicators, iInterval, browserNotificationsEnabled]);
 }

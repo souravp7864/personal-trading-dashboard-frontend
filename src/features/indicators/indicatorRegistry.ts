@@ -2,59 +2,31 @@ import type { IndicatorDefinition } from "../../types/chart";
 
 export const BUILTIN_INDICATORS: IndicatorDefinition[] = [
   // ───────────────────────────────────────────────────────────────────
-  // BUILT-IN -> PINE SCRIPT SPECIALTY
+  // BUILT-IN -> ORDER BOOK / LIQUIDITY HEATMAP
   // ───────────────────────────────────────────────────────────────────
   {
-    id: "ema_cloud_signals_v6",
-    name: "EMA Cloud + 1H BUY SELL Signal",
-    shortName: "EMA Cloud",
+    id: "liquidity_heatmap",
+    name: "Liquidity Heatmap",
+    shortName: "Liq Heatmap",
     category: "overlay",
-    group: "Trend & Signals",
+    group: "Order Book & Liquidity",
     sidebarCategory: "Technicals",
     pill: "Indicators",
-    description: "Pine Script v6: EMA 100/200 dynamic trend cloud, volume-filtered 1H BUY/SELL signals with alerts",
-    params: { len100: 100, len200: 200, volLen: 13 },
-    colors: { ema100: "#26a69a", ema200: "#ef5350" },
-    pineScript: `//@version=6
-indicator("EMA Cloud + 1H BUY SELL Signal", overlay=true)
-
-// === Inputs ===
-len100  = input.int(100, "EMA 100 Length", minval=1)
-len200  = input.int(200, "EMA 200 Length", minval=1)
-volLen  = input.int(13,  "Volume SMA Length", minval=1)
-
-// === Calculations ===
-ema100  = ta.ema(close, len100)
-ema200  = ta.ema(close, len200)
-volSma  = ta.sma(volume, volLen)
-
-// === Conditions ===
-is1H         = timeframe.isminutes and timeframe.multiplier == 60
-confirmed    = barstate.isconfirmed
-greenCandle  = close > open
-redCandle    = close < open
-abovePrevHigh = close > high[1]
-belowPrevLow  = close < low[1]
-bullTrend    = ema100 > ema200
-bearTrend    = ema100 < ema200
-volCondition = volume > volume[1] and volume > volSma
-
-// === Signals ===
-buyCondition  = is1H and confirmed and greenCandle and abovePrevHigh and close > ema100 and bullTrend and volCondition
-sellCondition = is1H and confirmed and redCandle and belowPrevLow and close < ema100 and bearTrend and volCondition
-
-// === Plots ===
-p1 = plot(ema100, "EMA 100", color=color.green, linewidth=2)
-p2 = plot(ema200, "EMA 200", color=color.red, linewidth=2)
-fill(p1, p2, color=color.new(bullTrend ? color.green : color.red, 80), title="EMA Cloud")
-
-plotshape(buyCondition,  style=shape.labelup,   location=location.belowbar, color=color.green, size=size.normal, text="BUY")
-plotshape(sellCondition, style=shape.labeldown,  location=location.abovebar, color=color.red,   size=size.normal, text="SELL")
-
-// === Alerts ===
-alertcondition(buyCondition,  title="BUY Alert",  message="BUY Signal on {{ticker}} at {{close}}")
-alertcondition(sellCondition, title="SELL Alert", message="SELL Signal on {{ticker}} at {{close}}")
-`,
+    description:
+      "CoinGlass-style order-book resting liquidity heatmap with buy/sell walls, S/R zones, and live Binance/CoinGlass depth.",
+    params: {
+      marketType: "futures",
+      intensity: 1.2,
+      opacity: 0.72,
+      lookbackHours: 24,
+      priceStep: 0,
+      minThreshold: 0,
+      showBids: true,
+      showAsks: true,
+      showWalls: true,
+      alertThreshold: 0,
+    },
+    colors: { bid: "#26a69a", ask: "#ff9800" },
   },
   // ───────────────────────────────────────────────────────────────────
   // BUILT-IN -> VOLUME

@@ -11,7 +11,9 @@ export interface UserWorkspace {
   watchlist?: string[];
   indianWatchlist?: string[];
   layoutId?: string;
+  indianLayoutId?: string;
   syncOptions?: LayoutSyncOptions;
+  indianSyncOptions?: LayoutSyncOptions;
   panes?: ChartPaneConfig[];
   indianPanes?: ChartPaneConfig[];
   settings?: ChartSettings;

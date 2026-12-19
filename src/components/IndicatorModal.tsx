@@ -56,7 +56,7 @@ export default function IndicatorModal({
     return savedScripts.map((s) => ({
       id: s.id,
       name: s.name,
-      shortName: s.name.slice(0, 14),
+      shortName: s.name,
       category: "overlay",
       group: "User Scripts",
       sidebarCategory: "My scripts",

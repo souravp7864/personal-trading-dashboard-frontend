@@ -166,11 +166,12 @@ export default function PineEditor({
         res.alerts.length > 0)
     ) {
       const instanceId = `pine_${Date.now()}`;
+      const displayName = scriptName.trim() || res.title || "My Script";
       const newIndicator: ActiveIndicator = {
         instanceId,
         defId: "pine_custom",
-        name: res.title || scriptName,
-        shortName: (res.title || scriptName).substring(0, 10).toUpperCase(),
+        name: displayName,
+        shortName: displayName,
         category: res.overlay ? "overlay" : "oscillator",
         visible: true,
         params: {},
@@ -228,6 +229,15 @@ export default function PineEditor({
     setTemplatesDropdownOpen(false);
   };
 
+  const handleCreateNew = () => {
+    setCurrentScriptId(null);
+    setScriptName("Untitled Script");
+    setCode(BLANK_PINE_CODE);
+    setLastResult(null);
+    setTemplatesDropdownOpen(false);
+    setTimeout(() => textareaRef.current?.focus(), 0);
+  };
+
   if (!open) return null;
 
   const lineCount = code.split("\n").length;
@@ -263,6 +273,16 @@ export default function PineEditor({
             onChange={(e) => setScriptName(e.target.value)}
             title="Rename script"
           />
+
+          {/* Create New Script Button */}
+          <button
+            type="button"
+            className="pine-btn pine-btn-ghost"
+            onClick={handleCreateNew}
+            title="Create new blank Pine Script"
+          >
+            + New
+          </button>
 
           {/* Templates / Open Menu */}
           <div className="pine-dropdown-wrapper" ref={templatesRef}>

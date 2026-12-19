@@ -16,6 +16,10 @@ interface DrawingCanvasProps {
   mainSeries: ISeriesApi<any> | null;
   candles: Candle[];
   activeTool: DrawingType;
+  activeIconGlyph?: string;
+  magnetEnabled?: boolean;
+  lockAllDrawings?: boolean;
+  hideAllDrawings?: boolean;
   drawings: ChartDrawing[];
   interval?: string;
   timezone?: string;
@@ -41,6 +45,10 @@ const DrawingCanvas = memo(function DrawingCanvas({
   mainSeries,
   candles,
   activeTool,
+  activeIconGlyph = "★",
+  magnetEnabled = false,
+  lockAllDrawings = false,
+  hideAllDrawings = false,
   drawings,
   interval,
   timezone,
@@ -59,8 +67,10 @@ const DrawingCanvas = memo(function DrawingCanvas({
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafIdRef = useRef<number | null>(null);
+  const downPosRef = useRef<{ x: number; y: number } | null>(null);
   const [startPoint, setStartPoint] = useState<DrawingPoint | null>(null);
   const [currentMouse, setCurrentMouse] = useState<DrawingPoint | null>(null);
+  const [multiPoints, setMultiPoints] = useState<DrawingPoint[]>([]);
   const [isDrawing, setIsDrawing] = useState(false);
   const [openMenu, setOpenMenu] = useState<"color" | "text" | "width" | "style" | null>(null);
 
@@ -160,12 +170,33 @@ const DrawingCanvas = memo(function DrawingCanvas({
         }
       }
 
+      let finalPrice = Number(priceVal);
+      if (magnetEnabled) {
+        const snapCandle = candleMap.get(finalTime);
+        if (snapCandle) {
+          const candidates = [snapCandle.open, snapCandle.high, snapCandle.low, snapCandle.close];
+          let bestDist = Infinity;
+          let bestPrice = finalPrice;
+          for (const cPrice of candidates) {
+            const cy = mainSeries.priceToCoordinate(cPrice);
+            if (cy !== null) {
+              const d = Math.abs(cy - y);
+              if (d < bestDist && d <= 18) {
+                bestDist = d;
+                bestPrice = cPrice;
+              }
+            }
+          }
+          finalPrice = bestPrice;
+        }
+      }
+
       return {
         time: finalTime,
-        price: Number(priceVal.toFixed(6)),
+        price: Number(finalPrice.toFixed(6)),
       };
     },
-    [chart, mainSeries, candles]
+    [chart, mainSeries, candles, magnetEnabled, candleMap]
   );
 
   const timeToX = useCallback(
@@ -407,12 +438,13 @@ const DrawingCanvas = memo(function DrawingCanvas({
       ctx.textBaseline = "alphabetic";
     }
 
-    // 1. Draw committed drawings
-    drawings.forEach((d) => {
-      const isSelected = d.id === selectedDrawingId;
+    const renderDrawingItem = (d: ChartDrawing, isSelected: boolean) => {
       const x1 = toX(d.p1.time);
       const y1 = mainSeries.priceToCoordinate(d.p1.price);
+      const x2 = d.p2 ? toX(d.p2.time) : null;
+      const y2 = d.p2 ? mainSeries.priceToCoordinate(d.p2.price) : null;
 
+      ctx.save();
       ctx.strokeStyle = d.color;
       ctx.lineWidth = isSelected ? Math.max(2, d.lineWidth) : d.lineWidth;
       ctx.fillStyle = d.color;
@@ -422,22 +454,19 @@ const DrawingCanvas = memo(function DrawingCanvas({
           : d.lineStyle === "dotted"
             ? [2, 3]
             : [];
+      ctx.setLineDash(lineDash);
 
       if (d.type === "horizontal" && y1 !== null) {
-        // Full width horizontal line (solid by default, or dashed/dotted)
         ctx.beginPath();
-        ctx.setLineDash(lineDash);
         ctx.moveTo(0, y1);
         ctx.lineTo(canvas.width, y1);
         ctx.stroke();
         ctx.setLineDash([]);
-
         if (d.text) {
           ctx.fillStyle = d.color;
           ctx.font = "600 12px -apple-system, BlinkMacSystemFont, sans-serif";
           ctx.fillText(d.text, 14, y1 - 6);
         }
-
         if (isSelected) {
           ctx.fillStyle = "#ffffff";
           ctx.strokeStyle = d.color;
@@ -447,136 +476,428 @@ const DrawingCanvas = memo(function DrawingCanvas({
           ctx.fill();
           ctx.stroke();
         }
-
-        // Price badge on the right
         ctx.fillStyle = d.color;
         ctx.fillRect(canvas.width - 74, y1 - 10, 70, 20);
         ctx.fillStyle = "#ffffff";
         ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
         ctx.fillText(formatPrice(d.p1.price), canvas.width - 70, y1 + 4);
+      } else if (d.type === "horizontal_ray" && x1 !== null && y1 !== null) {
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(canvas.width, y1);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(x1, y1, 3.5, 0, Math.PI * 2);
+        ctx.fill();
       } else if (d.type === "vertical" && x1 !== null) {
-        // Full height vertical line
         ctx.beginPath();
         ctx.setLineDash(lineDash.length > 0 ? lineDash : [4, 4]);
         ctx.moveTo(x1, 0);
         ctx.lineTo(x1, canvas.height);
         ctx.stroke();
-        ctx.setLineDash([]);
-      } else if (d.type === "trendline" && d.p2 && x1 !== null && y1 !== null) {
-        const x2 = toX(d.p2.time);
-        const y2 = mainSeries.priceToCoordinate(d.p2.price);
-
-        if (x2 !== null && y2 !== null) {
-          ctx.beginPath();
-          ctx.setLineDash(lineDash);
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x2, y2);
-          ctx.stroke();
-          ctx.setLineDash([]);
-
-          // Endpoint handles
-          ctx.beginPath();
-          ctx.arc(x1, y1, 3.5, 0, Math.PI * 2);
-          ctx.arc(x2, y2, 3.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      } else if (d.type === "rectangle" && d.p2 && x1 !== null && y1 !== null) {
-        const x2 = toX(d.p2.time);
-        const y2 = mainSeries.priceToCoordinate(d.p2.price);
-
-        if (x2 !== null && y2 !== null) {
-          const rx = Math.min(x1, x2);
-          const ry = Math.min(y1, y2);
-          const rw = Math.abs(x2 - x1);
-          const rh = Math.abs(y2 - y1);
-
-          ctx.fillStyle = "rgba(41, 98, 255, 0.15)";
-          ctx.fillRect(rx, ry, rw, rh);
-          ctx.strokeRect(rx, ry, rw, rh);
-        }
-      } else if (d.type === "measure" && d.p2 && x1 !== null && y1 !== null) {
-        const x2 = toX(d.p2.time);
-        const y2 = mainSeries.priceToCoordinate(d.p2.price);
-
-        if (x2 !== null && y2 !== null) {
-          const rx = Math.min(x1, x2);
-          const ry = Math.min(y1, y2);
-          const rw = Math.abs(x2 - x1);
-          const rh = Math.abs(y2 - y1);
-
-          ctx.fillStyle = "rgba(38, 166, 154, 0.18)";
-          ctx.fillRect(rx, ry, rw, rh);
-          ctx.strokeRect(rx, ry, rw, rh);
-
-          const diffPrice = d.p2.price - d.p1.price;
-          const diffPct = (diffPrice / d.p1.price) * 100;
-          const badgeText = `${diffPct >= 0 ? "+" : ""}${diffPct.toFixed(2)}% (${diffPrice >= 0 ? "+" : ""}${formatPrice(diffPrice)})`;
-
-          ctx.fillStyle = "rgba(19, 23, 34, 0.85)";
-          ctx.fillRect(rx + 6, ry + 6, 150, 22);
-          ctx.fillStyle = diffPct >= 0 ? "#26a69a" : "#ef5350";
-          ctx.font = "bold 11px -apple-system, BlinkMacSystemFont, sans-serif";
-          ctx.fillText(badgeText, rx + 12, ry + 21);
-        }
-      }
-    });
-
-    // 2. Draw active in-progress preview
-    if (isDrawing && startPoint && currentMouse) {
-      const x1 = toX(startPoint.time);
-      const y1 = mainSeries.priceToCoordinate(startPoint.price);
-      const x2 = toX(currentMouse.time);
-      const y2 = mainSeries.priceToCoordinate(currentMouse.price);
-
-      ctx.strokeStyle = "#2962ff";
-      ctx.lineWidth = 2;
-      ctx.fillStyle = "#2962ff";
-
-      if (activeTool === "trendline" && x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+      } else if (d.type === "crossline" && x1 !== null && y1 !== null) {
         ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
+        ctx.moveTo(0, y1);
+        ctx.lineTo(canvas.width, y1);
+        ctx.moveTo(x1, 0);
+        ctx.lineTo(x1, canvas.height);
         ctx.stroke();
-
+        ctx.beginPath();
+        ctx.arc(x1, y1, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (
+        (d.type === "trendline" || d.type === "ray" || d.type === "extended_line" || d.type === "info_line") &&
+        x1 !== null &&
+        y1 !== null &&
+        x2 !== null &&
+        y2 !== null
+      ) {
+        let sx1: number = x1;
+        let sy1: number = y1;
+        let sx2: number = x2;
+        let sy2: number = y2;
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        if ((d.type === "ray" || d.type === "extended_line") && (dx !== 0 || dy !== 0)) {
+          const scale = Math.max(canvas.width, canvas.height) * 2 / Math.max(1, Math.hypot(dx, dy));
+          sx2 = x1 + dx * scale;
+          sy2 = y1 + dy * scale;
+          if (d.type === "extended_line") {
+            sx1 = x1 - dx * scale;
+            sy1 = y1 - dy * scale;
+          }
+        }
+        ctx.beginPath();
+        ctx.moveTo(sx1, sy1);
+        ctx.lineTo(sx2, sy2);
+        ctx.stroke();
+        ctx.setLineDash([]);
         ctx.beginPath();
         ctx.arc(x1, y1, 3.5, 0, Math.PI * 2);
         ctx.arc(x2, y2, 3.5, 0, Math.PI * 2);
         ctx.fill();
-      } else if (activeTool === "rectangle" && x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+        if (d.type === "info_line" && d.p2) {
+          const dp = d.p2.price - d.p1.price;
+          const pct = d.p1.price !== 0 ? (dp / d.p1.price) * 100 : 0;
+          const info = `${dp >= 0 ? "+" : ""}${formatPrice(dp)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`;
+          ctx.fillStyle = "rgba(19, 23, 34, 0.88)";
+          ctx.fillRect((x1 + x2) / 2 - 4, (y1 + y2) / 2 - 22, 138, 20);
+          ctx.fillStyle = "#ffffff";
+          ctx.font = "600 11px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.fillText(info, (x1 + x2) / 2 + 2, (y1 + y2) / 2 - 8);
+        }
+      } else if (d.type === "arrow" && x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const angle = Math.atan2(y2 - y1, x2 - x1);
+        const headLen = 11;
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
+        ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
+        ctx.closePath();
+        ctx.fill();
+      } else if (d.type === "parallel_channel" && x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+        const offset = 36;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.moveTo(x1, y1 + offset);
+        ctx.lineTo(x2, y2 + offset);
+        ctx.stroke();
+        ctx.fillStyle = "rgba(41, 98, 255, 0.12)";
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.lineTo(x2, y2 + offset);
+        ctx.lineTo(x1, y1 + offset);
+        ctx.closePath();
+        ctx.fill();
+      } else if (
+        (d.type === "fib_retracement" || d.type === "fib_extension") &&
+        d.p2 &&
+        x1 !== null &&
+        y1 !== null &&
+        x2 !== null &&
+        y2 !== null
+      ) {
+        const levels =
+          d.type === "fib_extension"
+            ? [0, 0.618, 1, 1.618, 2.618]
+            : [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+        const leftX = Math.min(x1, x2);
+        const rightX = Math.max(x1, x2);
+        const width = Math.max(80, rightX - leftX);
+        const diff = d.p2.price - d.p1.price;
+        const levelColors = ["#787b86", "#ef5350", "#ff9800", "#4caf50", "#26a69a", "#2962ff", "#ab47bc"];
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = "rgba(120, 123, 134, 0.7)";
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        levels.forEach((lvl, li) => {
+          const lvlPrice = d.p2!.price - diff * lvl;
+          const ly = mainSeries.priceToCoordinate(lvlPrice);
+          if (ly === null) return;
+          const col = levelColors[li % levelColors.length];
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(leftX, ly);
+          ctx.lineTo(leftX + width, ly);
+          ctx.stroke();
+          ctx.fillStyle = col;
+          ctx.font = "600 10.5px -apple-system, BlinkMacSystemFont, sans-serif";
+          ctx.fillText(`${lvl} (${formatPrice(lvlPrice)})`, leftX + 4, ly - 3);
+        });
+      } else if (
+        (d.type === "long_position" || d.type === "short_position") &&
+        d.p2 &&
+        x1 !== null &&
+        y1 !== null &&
+        x2 !== null &&
+        y2 !== null
+      ) {
+        const rx = Math.min(x1, x2);
+        const rw = Math.max(60, Math.abs(x2 - x1));
+        const isLong = d.type === "long_position";
+        const targetY = isLong ? Math.min(y1, y2) : Math.max(y1, y2);
+        const entryY = y1;
+        const riskPx = Math.max(24, Math.abs(targetY - entryY) * 0.5);
+        const stopY = isLong ? entryY + riskPx : entryY - riskPx;
+        ctx.fillStyle = "rgba(38, 166, 154, 0.22)";
+        ctx.fillRect(rx, Math.min(entryY, targetY), rw, Math.abs(targetY - entryY));
+        ctx.fillStyle = "rgba(239, 83, 80, 0.22)";
+        ctx.fillRect(rx, Math.min(entryY, stopY), rw, Math.abs(stopY - entryY));
+        ctx.strokeStyle = "#787b86";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(rx, entryY);
+        ctx.lineTo(rx + rw, entryY);
+        ctx.stroke();
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 11px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillText(isLong ? "LONG (R:R 2.0)" : "SHORT (R:R 2.0)", rx + 6, entryY - 6);
+      } else if (
+        (d.type === "long_call" || d.type === "long_put") &&
+        d.p2 &&
+        x1 !== null &&
+        y1 !== null &&
+        x2 !== null &&
+        y2 !== null
+      ) {
+        const isCall = d.type === "long_call";
+        const rx = Math.min(x1, x2);
+        const rw = Math.max(80, Math.abs(x2 - x1));
+        const midX = rx + rw * 0.45;
+        ctx.strokeStyle = isCall ? "#26a69a" : "#ef5350";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        if (isCall) {
+          ctx.moveTo(rx, y1 + 24);
+          ctx.lineTo(midX, y1 + 24);
+          ctx.lineTo(rx + rw, y2);
+        } else {
+          ctx.moveTo(rx, y2);
+          ctx.lineTo(midX, y1 + 24);
+          ctx.lineTo(rx + rw, y1 + 24);
+        }
+        ctx.stroke();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = "#9ca3af";
+        ctx.beginPath();
+        ctx.moveTo(rx, y1);
+        ctx.lineTo(rx + rw, y1);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = isCall ? "#26a69a" : "#ef5350";
+        ctx.font = "bold 11px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillText(
+          `${isCall ? "Long Call" : "Long Put"} Strike: ${formatPrice(d.p1.price)}`,
+          rx + 6,
+          y1 - 6
+        );
+      } else if (d.type === "rectangle" && x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
         const rx = Math.min(x1, x2);
         const ry = Math.min(y1, y2);
         const rw = Math.abs(x2 - x1);
         const rh = Math.abs(y2 - y1);
-
-        ctx.fillStyle = "rgba(41, 98, 255, 0.2)";
+        ctx.fillStyle = "rgba(41, 98, 255, 0.15)";
         ctx.fillRect(rx, ry, rw, rh);
         ctx.strokeRect(rx, ry, rw, rh);
-      } else if (activeTool === "measure" && x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+      } else if (d.type === "circle" && x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+        const cx = (x1 + x2) / 2;
+        const cy = (y1 + y2) / 2;
+        const rx = Math.max(4, Math.abs(x2 - x1) / 2);
+        const ry = Math.max(4, Math.abs(y2 - y1) / 2);
+        ctx.fillStyle = "rgba(41, 98, 255, 0.14)";
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (d.type === "measure" && d.p2 && x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
         const rx = Math.min(x1, x2);
         const ry = Math.min(y1, y2);
         const rw = Math.abs(x2 - x1);
         const rh = Math.abs(y2 - y1);
-
-        ctx.fillStyle = "rgba(38, 166, 154, 0.25)";
+        ctx.fillStyle = "rgba(38, 166, 154, 0.18)";
         ctx.fillRect(rx, ry, rw, rh);
         ctx.strokeRect(rx, ry, rw, rh);
-
-        const diffPrice = currentMouse.price - startPoint.price;
-        const diffPct = (diffPrice / startPoint.price) * 100;
+        const diffPrice = d.p2.price - d.p1.price;
+        const diffPct = (diffPrice / d.p1.price) * 100;
         const badgeText = `${diffPct >= 0 ? "+" : ""}${diffPct.toFixed(2)}% (${diffPrice >= 0 ? "+" : ""}${formatPrice(diffPrice)})`;
-
         ctx.fillStyle = "rgba(19, 23, 34, 0.85)";
         ctx.fillRect(rx + 6, ry + 6, 150, 22);
         ctx.fillStyle = diffPct >= 0 ? "#26a69a" : "#ef5350";
         ctx.font = "bold 11px -apple-system, BlinkMacSystemFont, sans-serif";
         ctx.fillText(badgeText, rx + 12, ry + 21);
+      } else if (
+        (d.type === "brush" || d.type === "highlighter") &&
+        d.points &&
+        d.points.length > 1
+      ) {
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        if (d.type === "highlighter") {
+          ctx.globalAlpha = 0.35;
+          ctx.lineWidth = Math.max(10, d.lineWidth * 4);
+        }
+        ctx.beginPath();
+        let started = false;
+        for (const pt of d.points) {
+          const px = toX(pt.time);
+          const py = mainSeries.priceToCoordinate(pt.price);
+          if (px === null || py === null) continue;
+          if (!started) {
+            ctx.moveTo(px, py);
+            started = true;
+          } else {
+            ctx.lineTo(px, py);
+          }
+        }
+        ctx.stroke();
+      } else if (
+        (d.type === "xabcd" || d.type === "abcd" || d.type === "triangle") &&
+        d.points &&
+        d.points.length >= 2
+      ) {
+        const labels = d.type === "xabcd" ? ["X", "A", "B", "C", "D"] : d.type === "abcd" ? ["A", "B", "C", "D"] : ["1", "2", "3"];
+        const ptsPx = d.points
+          .map((pt) => ({
+            x: toX(pt.time),
+            y: mainSeries.priceToCoordinate(pt.price) as number | null,
+          }))
+          .filter((p): p is { x: number; y: number } => p.x !== null && p.y !== null);
+        if (ptsPx.length >= 2) {
+          if (d.type === "triangle" && ptsPx.length >= 3) {
+            ctx.fillStyle = "rgba(41, 98, 255, 0.14)";
+            ctx.beginPath();
+            ctx.moveTo(ptsPx[0].x, ptsPx[0].y);
+            ptsPx.slice(1).forEach((p) => ctx.lineTo(p.x, p.y));
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.beginPath();
+          ctx.moveTo(ptsPx[0].x, ptsPx[0].y);
+          ptsPx.slice(1).forEach((p) => ctx.lineTo(p.x, p.y));
+          if (d.type === "triangle" && ptsPx.length >= 3) ctx.closePath();
+          ctx.stroke();
+          if (d.type !== "triangle" && ptsPx.length >= 3) {
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(ptsPx[0].x, ptsPx[0].y);
+            ctx.lineTo(ptsPx[2].x, ptsPx[2].y);
+            if (ptsPx.length >= 4) {
+              ctx.moveTo(ptsPx[1].x, ptsPx[1].y);
+              ctx.lineTo(ptsPx[3].x, ptsPx[3].y);
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+          ptsPx.forEach((p, idx) => {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.font = "bold 11px -apple-system, BlinkMacSystemFont, sans-serif";
+            ctx.fillText(labels[idx] || "", p.x + 5, p.y - 5);
+          });
+        }
+      } else if (d.type === "text" && x1 !== null && y1 !== null) {
+        const label = d.text || "Text";
+        ctx.font = "600 13px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillStyle = d.color;
+        ctx.fillText(label, x1, y1);
+      } else if (d.type === "callout" && x1 !== null && y1 !== null && x2 !== null && y2 !== null) {
+        const label = d.text || "Note";
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+        ctx.fillStyle = d.color;
+        ctx.fillRect(x2 - 4, y2 - 18, Math.max(58, label.length * 7.5 + 14), 22);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "600 11px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillText(label, x2 + 3, y2 - 3);
+      } else if (d.type === "price_label" && x1 !== null && y1 !== null) {
+        const label = formatPrice(d.p1.price);
+        ctx.fillStyle = d.color;
+        ctx.fillRect(x1, y1 - 11, Math.max(58, label.length * 7 + 12), 22);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 11px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.fillText(label, x1 + 6, y1 + 4);
+      } else if (d.type === "icon_stamp" && x1 !== null && y1 !== null) {
+        ctx.font = "20px -apple-system, BlinkMacSystemFont, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(d.iconGlyph || "★", x1, y1);
+      }
+
+      if (isSelected && d.type !== "horizontal") {
+        const handlePts: { hx: number; hy: number }[] = [];
+        if (d.points && d.points.length > 0) {
+          const step = d.type === "brush" || d.type === "highlighter" ? Math.max(1, Math.floor(d.points.length / 4)) : 1;
+          for (let k = 0; k < d.points.length; k += step) {
+            const hx = toX(d.points[k].time);
+            const hy = mainSeries.priceToCoordinate(d.points[k].price);
+            if (hx !== null && hy !== null) handlePts.push({ hx, hy });
+          }
+        } else {
+          if (x1 !== null && y1 !== null) handlePts.push({ hx: x1, hy: y1 });
+          if (x2 !== null && y2 !== null) handlePts.push({ hx: x2, hy: y2 });
+        }
+        ctx.fillStyle = "#ffffff";
+        ctx.strokeStyle = d.color;
+        ctx.lineWidth = 2;
+        for (const hp of handlePts) {
+          ctx.beginPath();
+          ctx.arc(hp.hx, hp.hy, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    };
+
+    // 1. Draw committed drawings (unless hidden)
+    if (!hideAllDrawings) {
+      drawings.forEach((d) => {
+        renderDrawingItem(d, d.id === selectedDrawingId);
+      });
+    }
+
+    // 2. Draw active in-progress preview
+    if (isDrawing && startPoint && currentMouse) {
+      if (activeTool === "brush" || activeTool === "highlighter") {
+        renderDrawingItem(
+          {
+            id: "preview",
+            type: activeTool,
+            p1: startPoint,
+            points: [...multiPoints, currentMouse],
+            color: activeTool === "highlighter" ? "#fdd835" : "#2962ff",
+            lineWidth: 2,
+          },
+          false
+        );
+      } else if (activeTool === "xabcd" || activeTool === "abcd" || activeTool === "triangle") {
+        renderDrawingItem(
+          {
+            id: "preview",
+            type: activeTool,
+            p1: startPoint,
+            points: [...multiPoints, currentMouse],
+            color: "#2962ff",
+            lineWidth: 2,
+          },
+          false
+        );
+      } else {
+        renderDrawingItem(
+          {
+            id: "preview",
+            type: activeTool,
+            p1: startPoint,
+            p2: currentMouse,
+            color: activeTool === "measure" ? "#26a69a" : "#2962ff",
+            lineWidth: 2,
+          },
+          false
+        );
       }
     }
   }, [
     drawings,
+    hideAllDrawings,
     isDrawing,
     startPoint,
     currentMouse,
+    multiPoints,
     activeTool,
     chart,
     mainSeries,
@@ -671,37 +992,156 @@ const DrawingCanvas = memo(function DrawingCanvas({
       if ((e.target as HTMLElement | null)?.closest(".drawing-floating-bar, .crosshair-plus-anchor")) {
         return;
       }
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 10) return;
 
       const canvas = canvasRef.current;
       if (!canvas) return;
       const rect = canvas.getBoundingClientRect();
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
-        let hitId: string | null = null;
+      if (lockAllDrawings || hideAllDrawings) {
+        onSelectDrawing(null);
+        return;
+      }
+      const distToSegment = (
+        px0: number,
+        py0: number,
+        ax: number,
+        ay: number,
+        bx: number,
+        by: number,
+        clampMode: "segment" | "ray" | "line" = "segment"
+      ) => {
+        const dx = bx - ax;
+        const dy = by - ay;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq === 0) return Math.hypot(px0 - ax, py0 - ay);
+        let t = ((px0 - ax) * dx + (py0 - ay) * dy) / lenSq;
+        if (clampMode === "segment") t = Math.max(0, Math.min(1, t));
+        else if (clampMode === "ray") t = Math.max(0, t);
+        return Math.hypot(px0 - (ax + t * dx), py0 - (ay + t * dy));
+      };
+
+      let hitId: string | null = null;
       for (let i = drawings.length - 1; i >= 0; i--) {
         const d = drawings[i];
         const x1 = timeToX(d.p1.time);
         const y1 = mainSeries.priceToCoordinate(d.p1.price);
-        if (d.type === "horizontal" && y1 !== null && Math.abs(py - y1) <= 8) {
+        if (d.type === "horizontal" && y1 !== null && Math.abs(py - y1) <= 10) {
           hitId = d.id;
           break;
         }
-        if (d.type === "vertical" && x1 !== null && Math.abs(px - x1) <= 8) {
+        if (d.type === "horizontal_ray" && x1 !== null && y1 !== null && px >= x1 - 10 && Math.abs(py - y1) <= 10) {
           hitId = d.id;
           break;
+        }
+        if (d.type === "vertical" && x1 !== null && Math.abs(px - x1) <= 10) {
+          hitId = d.id;
+          break;
+        }
+        if (d.type === "crossline" && ((x1 !== null && Math.abs(px - x1) <= 10) || (y1 !== null && Math.abs(py - y1) <= 10))) {
+          hitId = d.id;
+          break;
+        }
+        if (
+          (d.type === "text" || d.type === "icon_stamp" || d.type === "price_label") &&
+          x1 !== null &&
+          y1 !== null &&
+          px >= x1 - 24 &&
+          px <= x1 + 100 &&
+          py >= y1 - 24 &&
+          py <= y1 + 24
+        ) {
+          hitId = d.id;
+          break;
+        }
+        if (d.points && d.points.length > 0) {
+          const ptsPx = d.points
+            .map((pt) => ({ x: timeToX(pt.time), y: mainSeries.priceToCoordinate(pt.price) as number | null }))
+            .filter((p): p is { x: number; y: number } => p.x !== null && p.y !== null);
+          let hitPoly = ptsPx.some((p) => Math.hypot(px - p.x, py - p.y) <= 14);
+          if (!hitPoly && ptsPx.length >= 2) {
+            for (let k = 0; k < ptsPx.length - 1; k++) {
+              if (distToSegment(px, py, ptsPx[k].x, ptsPx[k].y, ptsPx[k + 1].x, ptsPx[k + 1].y) <= 12) {
+                hitPoly = true;
+                break;
+              }
+            }
+            if (!hitPoly && d.type === "triangle" && ptsPx.length >= 3) {
+              if (distToSegment(px, py, ptsPx[ptsPx.length - 1].x, ptsPx[ptsPx.length - 1].y, ptsPx[0].x, ptsPx[0].y) <= 12) {
+                hitPoly = true;
+              }
+            }
+          }
+          if (hitPoly) {
+            hitId = d.id;
+            break;
+          }
         }
         if (d.p2 && x1 !== null && y1 !== null) {
           const x2 = timeToX(d.p2.time);
           const y2 = mainSeries.priceToCoordinate(d.p2.price);
           if (x2 === null || y2 === null) continue;
-          if (d.type === "trendline") {
-            const dx = x2 - x1;
-            const dy = y2 - y1;
-            const lenSq = dx * dx + dy * dy;
-            const t = lenSq > 0 ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq)) : 0;
-            const dist = Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
-            if (dist <= 8) {
+          if (d.type === "trendline" || d.type === "info_line" || d.type === "arrow") {
+            if (distToSegment(px, py, x1, y1, x2, y2, "segment") <= 10) {
+              hitId = d.id;
+              break;
+            }
+          } else if (d.type === "ray") {
+            if (distToSegment(px, py, x1, y1, x2, y2, "ray") <= 10) {
+              hitId = d.id;
+              break;
+            }
+          } else if (d.type === "extended_line") {
+            if (distToSegment(px, py, x1, y1, x2, y2, "line") <= 10) {
+              hitId = d.id;
+              break;
+            }
+          } else if (d.type === "parallel_channel") {
+            if (
+              distToSegment(px, py, x1, y1, x2, y2) <= 10 ||
+              distToSegment(px, py, x1, y1 + 36, x2, y2 + 36) <= 10 ||
+              (px >= Math.min(x1, x2) - 6 && px <= Math.max(x1, x2) + 6 && py >= Math.min(y1, y2) - 6 && py <= Math.max(y1, y2) + 42)
+            ) {
+              hitId = d.id;
+              break;
+            }
+          } else if (d.type === "callout") {
+            if (
+              distToSegment(px, py, x1, y1, x2, y2) <= 10 ||
+              (px >= x2 - 8 && px <= x2 + 110 && py >= y2 - 22 && py <= y2 + 10)
+            ) {
+              hitId = d.id;
+              break;
+            }
+          } else if (d.type === "fib_retracement" || d.type === "fib_extension") {
+            const leftX = Math.min(x1, x2);
+            const rightX = leftX + Math.max(80, Math.abs(x2 - x1));
+            const topY = Math.min(y1, y2) - 16;
+            const botY = Math.max(y1, y2) + 16;
+            if (px >= leftX - 8 && px <= rightX + 8 && py >= topY && py <= botY) {
+              hitId = d.id;
+              break;
+            }
+          } else if (d.type === "long_position" || d.type === "short_position") {
+            const rx = Math.min(x1, x2);
+            const rw = Math.max(60, Math.abs(x2 - x1));
+            const isLong = d.type === "long_position";
+            const targetY = isLong ? Math.min(y1, y2) : Math.max(y1, y2);
+            const riskPx = Math.max(24, Math.abs(targetY - y1) * 0.5);
+            const stopY = isLong ? y1 + riskPx : y1 - riskPx;
+            const minY = Math.min(y1, targetY, stopY) - 8;
+            const maxY = Math.max(y1, targetY, stopY) + 8;
+            if (px >= rx - 8 && px <= rx + rw + 8 && py >= minY && py <= maxY) {
+              hitId = d.id;
+              break;
+            }
+          } else if (d.type === "long_call" || d.type === "long_put") {
+            const rx = Math.min(x1, x2);
+            const rw = Math.max(80, Math.abs(x2 - x1));
+            const minY = Math.min(y1, y2) - 14;
+            const maxY = Math.max(y1, y2) + 32;
+            if (px >= rx - 8 && px <= rx + rw + 8 && py >= minY && py <= maxY) {
               hitId = d.id;
               break;
             }
@@ -710,7 +1150,7 @@ const DrawingCanvas = memo(function DrawingCanvas({
             const ry = Math.min(y1, y2);
             const rw = Math.abs(x2 - x1);
             const rh = Math.abs(y2 - y1);
-            if (px >= rx - 6 && px <= rx + rw + 6 && py >= ry - 6 && py <= ry + rh + 6) {
+            if (px >= rx - 8 && px <= rx + rw + 8 && py >= ry - 8 && py <= ry + rh + 8) {
               hitId = d.id;
               break;
             }
@@ -721,6 +1161,7 @@ const DrawingCanvas = memo(function DrawingCanvas({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (lockAllDrawings) return;
       if ((e.key === "Delete" || e.key === "Backspace") && selectedDrawingId && onDeleteDrawing) {
         const tag = (e.target as HTMLElement)?.tagName;
         if (tag === "INPUT" || tag === "TEXTAREA") return;
@@ -736,7 +1177,7 @@ const DrawingCanvas = memo(function DrawingCanvas({
       parentEl.removeEventListener("pointerup", handleUp);
       window.removeEventListener("keydown", handleKeyDown);
     };
-  }, [chart, mainSeries, activeTool, drawings, selectedDrawingId, onSelectDrawing, onDeleteDrawing, timeToX]);
+  }, [chart, mainSeries, activeTool, drawings, selectedDrawingId, lockAllDrawings, hideAllDrawings, onSelectDrawing, onDeleteDrawing, timeToX]);
 
   // ── Resize Observer for Canvas buffer size ───────────────────────────
   useEffect(() => {
@@ -762,36 +1203,147 @@ const DrawingCanvas = memo(function DrawingCanvas({
     return () => ro.disconnect();
   }, [scheduleRedraw]);
 
-  // ── Mouse Event Handlers for Interactive Drawing ─────────────────────
+  // Cancel in-progress drawing when tool changes or Escape is pressed
+  useEffect(() => {
+    setIsDrawing(false);
+    setStartPoint(null);
+    setCurrentMouse(null);
+    setMultiPoints([]);
+    downPosRef.current = null;
+  }, [activeTool]);
+
+  useEffect(() => {
+    if (!isDrawing) return;
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setIsDrawing(false);
+        setStartPoint(null);
+        setCurrentMouse(null);
+        setMultiPoints([]);
+        downPosRef.current = null;
+        onFinishTool();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isDrawing, onFinishTool]);
+
+  const finishTwoPointDrawing = useCallback(
+    (p1: DrawingPoint, p2: DrawingPoint) => {
+      onAddDrawing({
+        id: `${activeTool}_${Date.now()}`,
+        type: activeTool,
+        p1,
+        p2,
+        color:
+          activeTool === "measure" || activeTool === "long_position" || activeTool === "long_call"
+            ? "#26a69a"
+            : activeTool === "short_position" || activeTool === "long_put"
+              ? "#ef5350"
+              : "#2962ff",
+        lineWidth: 2,
+      });
+      setIsDrawing(false);
+      setStartPoint(null);
+      setCurrentMouse(null);
+      setMultiPoints([]);
+      downPosRef.current = null;
+      onFinishTool();
+    },
+    [activeTool, onAddDrawing, onFinishTool]
+  );
+
+  // ── Mouse Event Handlers for Interactive Drawing (TradingView-style) ───
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (activeTool === "cursor") return;
+    if (e.button === 2 && isDrawing) {
+      e.preventDefault();
+      setIsDrawing(false);
+      setStartPoint(null);
+      setCurrentMouse(null);
+      setMultiPoints([]);
+      downPosRef.current = null;
+      return;
+    }
+    if (activeTool === "cursor" || e.button !== 0) return;
 
     const pt = getCoordinatesFromEvent(e);
     if (!pt) return;
 
-    if (activeTool === "horizontal") {
+    // 1-click instant tools
+    if (
+      activeTool === "horizontal" ||
+      activeTool === "horizontal_ray" ||
+      activeTool === "vertical" ||
+      activeTool === "crossline" ||
+      activeTool === "price_label" ||
+      activeTool === "text" ||
+      activeTool === "icon_stamp"
+    ) {
+      const id = `${activeTool}_${Date.now()}`;
       onAddDrawing({
-        id: `h_${Date.now()}`,
-        type: "horizontal",
+        id,
+        type: activeTool,
         p1: pt,
-        color: "#2962ff",
+        color: activeTool === "vertical" ? "#ab47bc" : "#2962ff",
         lineWidth: 1.5,
+        text: activeTool === "text" ? "Text" : undefined,
+        iconGlyph: activeTool === "icon_stamp" ? activeIconGlyph : undefined,
       });
+      if (activeTool === "text" && onSelectDrawing) {
+        onSelectDrawing(id);
+      }
       onFinishTool();
-    } else if (activeTool === "vertical") {
-      onAddDrawing({
-        id: `v_${Date.now()}`,
-        type: "vertical",
-        p1: pt,
-        color: "#ab47bc",
-        lineWidth: 1.5,
-      });
-      onFinishTool();
-    } else {
-      // 2-point tools (trendline, rectangle, measure)
+      return;
+    }
+
+    // Freehand tools (brush, highlighter)
+    if (activeTool === "brush" || activeTool === "highlighter") {
+      downPosRef.current = { x: e.clientX, y: e.clientY };
+      setStartPoint(pt);
+      setCurrentMouse(pt);
+      setMultiPoints([pt]);
+      setIsDrawing(true);
+      return;
+    }
+
+    // Multi-point pattern tools (xabcd: 5, abcd: 4, triangle: 3)
+    if (activeTool === "xabcd" || activeTool === "abcd" || activeTool === "triangle") {
+      const requiredCount = activeTool === "xabcd" ? 5 : activeTool === "abcd" ? 4 : 3;
+      const nextPts = [...multiPoints, pt];
+      if (!isDrawing) {
+        setStartPoint(pt);
+        setCurrentMouse(pt);
+        setMultiPoints(nextPts);
+        setIsDrawing(true);
+      } else if (nextPts.length >= requiredCount) {
+        onAddDrawing({
+          id: `${activeTool}_${Date.now()}`,
+          type: activeTool,
+          p1: nextPts[0],
+          points: nextPts,
+          color: "#2962ff",
+          lineWidth: 2,
+        });
+        setIsDrawing(false);
+        setStartPoint(null);
+        setCurrentMouse(null);
+        setMultiPoints([]);
+        onFinishTool();
+      } else {
+        setMultiPoints(nextPts);
+        setCurrentMouse(pt);
+      }
+      return;
+    }
+
+    // 2-point TradingView tools
+    if (!isDrawing) {
+      downPosRef.current = { x: e.clientX, y: e.clientY };
       setStartPoint(pt);
       setCurrentMouse(pt);
       setIsDrawing(true);
+    } else if (startPoint) {
+      finishTwoPointDrawing(startPoint, pt);
     }
   };
 
@@ -799,6 +1351,9 @@ const DrawingCanvas = memo(function DrawingCanvas({
     if (!isDrawing) return;
     const pt = getCoordinatesFromEvent(e);
     if (pt) {
+      if (activeTool === "brush" || activeTool === "highlighter") {
+        setMultiPoints((prev) => [...prev, pt]);
+      }
       setCurrentMouse(pt);
       redraw();
     }
@@ -807,22 +1362,42 @@ const DrawingCanvas = memo(function DrawingCanvas({
   const handleMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!isDrawing || !startPoint) return;
 
-    const endPoint = getCoordinatesFromEvent(e) || currentMouse;
-    if (endPoint) {
-      onAddDrawing({
-        id: `${activeTool}_${Date.now()}`,
-        type: activeTool,
-        p1: startPoint,
-        p2: endPoint,
-        color: activeTool === "measure" ? "#26a69a" : "#2962ff",
-        lineWidth: 2,
-      });
+    if (activeTool === "brush" || activeTool === "highlighter") {
+      if (multiPoints.length > 1) {
+        onAddDrawing({
+          id: `${activeTool}_${Date.now()}`,
+          type: activeTool,
+          p1: startPoint,
+          points: multiPoints,
+          color: activeTool === "highlighter" ? "#fdd835" : "#2962ff",
+          lineWidth: 2,
+        });
+      }
+      setIsDrawing(false);
+      setStartPoint(null);
+      setCurrentMouse(null);
+      setMultiPoints([]);
+      downPosRef.current = null;
+      onFinishTool();
+      return;
     }
 
-    setIsDrawing(false);
-    setStartPoint(null);
-    setCurrentMouse(null);
-    onFinishTool();
+    if (activeTool === "xabcd" || activeTool === "abcd" || activeTool === "triangle") {
+      return;
+    }
+
+    if (!downPosRef.current) return;
+    const dist = Math.hypot(
+      e.clientX - downPosRef.current.x,
+      e.clientY - downPosRef.current.y
+    );
+    downPosRef.current = null;
+    if (dist > 6) {
+      const endPoint = getCoordinatesFromEvent(e) || currentMouse;
+      if (endPoint) {
+        finishTwoPointDrawing(startPoint, endPoint);
+      }
+    }
   };
 
   const selectedDrawing = selectedDrawingId

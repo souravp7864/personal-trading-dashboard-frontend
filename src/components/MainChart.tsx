@@ -36,6 +36,11 @@ import {
 } from "../features/indicators/calculations";
 import ActiveIndicatorsLegend from "./ActiveIndicatorsLegend";
 import DrawingCanvas from "./DrawingCanvas";
+import LiquidityHeatmapOverlay from "./LiquidityHeatmapOverlay";
+import type {
+  LiquidityHeatmapResponse,
+  LiquidityHeatmapSettings,
+} from "../services/liquidityHeatmapApi";
 import type { ChartSettings } from "../types/settings";
 import { executePineScript, type PineCompilationResult } from "../features/pine/pineEngine";
 import { getTimeframeSeconds } from "../features/pine/pineRuntime";
@@ -65,6 +70,10 @@ interface MainChartProps {
   settings?: ChartSettings;
   activeIndicators: ActiveIndicator[];
   activeTool: DrawingType;
+  activeIconGlyph?: string;
+  magnetEnabled?: boolean;
+  lockAllDrawings?: boolean;
+  hideAllDrawings?: boolean;
   drawings: ChartDrawing[];
   onAddDrawing: (drawing: ChartDrawing) => void;
   selectedDrawingId?: string | null;
@@ -76,6 +85,8 @@ interface MainChartProps {
   onRemoveIndicator: (instanceId: string) => void;
   onEditIndicator?: (indicator: ActiveIndicator) => void;
   onCandlesUpdate?: (candles: Candle[]) => void;
+  liquiditySettings?: LiquidityHeatmapSettings;
+  onLiquidityDataUpdate?: (data: LiquidityHeatmapResponse) => void;
 }
 
 interface OHLCValues {
@@ -102,6 +113,10 @@ export default function MainChart({
   settings,
   activeIndicators,
   activeTool,
+  activeIconGlyph,
+  magnetEnabled,
+  lockAllDrawings,
+  hideAllDrawings,
   drawings,
   onAddDrawing,
   selectedDrawingId,
@@ -113,6 +128,8 @@ export default function MainChart({
   onRemoveIndicator,
   onEditIndicator,
   onCandlesUpdate,
+  liquiditySettings,
+  onLiquidityDataUpdate,
 }: MainChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const oscContainerRef = useRef<HTMLDivElement>(null);
@@ -950,6 +967,10 @@ export default function MainChart({
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const createdSeries: ISeriesApi<any>[] = [];
 
+      if (ind.defId === "liquidity_heatmap") {
+        // Rendered by dedicated LiquidityHeatmapOverlay canvas — skip LineSeries fallback
+        return;
+      }
       if (ind.defId === "sma") {
         const period = Number(ind.params.period) || 20;
         const data = computeSMA(candles, period);
@@ -1934,11 +1955,29 @@ export default function MainChart({
           </div>
         )}
         {chartInstance && mainSeriesInstance && (
-          <DrawingCanvas
+          <>
+            {liquiditySettings &&
+              activeIndicators.some(
+                (i) => i.defId === "liquidity_heatmap" && i.visible
+              ) && (
+                <LiquidityHeatmapOverlay
+                  chart={chartInstance}
+                  mainSeries={mainSeriesInstance}
+                  symbol={symbol}
+                  interval={interval}
+                  settings={liquiditySettings}
+                  onDataUpdate={onLiquidityDataUpdate}
+                />
+              )}
+            <DrawingCanvas
             chart={chartInstance}
             mainSeries={mainSeriesInstance}
             candles={candlesList}
             activeTool={activeTool}
+            activeIconGlyph={activeIconGlyph}
+            magnetEnabled={magnetEnabled}
+            lockAllDrawings={lockAllDrawings}
+            hideAllDrawings={hideAllDrawings}
             drawings={drawings}
             interval={interval}
             timezone={settings?.timezone}
@@ -1954,6 +1993,7 @@ export default function MainChart({
             onAddDrawing={onAddDrawing}
             onFinishTool={onFinishDrawingTool}
           />
+          </>
         )}
       </div>
 

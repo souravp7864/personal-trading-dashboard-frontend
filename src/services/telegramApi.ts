@@ -44,6 +44,7 @@ export interface ProcessSignalPayload {
   cryptoName?: string;
   indicatorName?: string;
   exchange?: string;
+  marketType?: "crypto" | "indian";
 }
 
 export interface ProcessSignalResponse {
