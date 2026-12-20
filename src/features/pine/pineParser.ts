@@ -60,8 +60,47 @@ export class PineParser {
 
     // 1. Handle user-defined function declaration: ident(...) => ...
     if (this.isFunctionDeclaration()) {
-      this.skipIndentedBlock(baseCol);
-      return null;
+      const fnName = this.advance().value; // function name
+      this.consume("LPAREN", "Expected '(' in function declaration.");
+      const params: string[] = [];
+      if (!this.check("RPAREN")) {
+        do {
+          // Support optional type annotation like `label id`, `float price`, `series float x`
+          const idents: string[] = [];
+          while (this.check("IDENT")) {
+            idents.push(this.advance().value);
+          }
+          if (idents.length > 0) {
+            params.push(idents[idents.length - 1]);
+          }
+          // Skip optional default value (e.g. `= 0`)
+          if (this.match("ASSIGN")) {
+            while (!this.isAtEnd() && !this.check("COMMA") && !this.check("RPAREN")) {
+              this.advance();
+            }
+          }
+        } while (this.match("COMMA"));
+      }
+      this.consume("RPAREN", "Expected ')' in function declaration.");
+      this.consume("ASSIGN", "Expected '=>' in function declaration.");
+      this.consume("GT", "Expected '=>' in function declaration.");
+
+      let body: StatementNode[] = [];
+      if (!this.check("NEWLINE") && !this.isAtEnd()) {
+        const inlineStmt = this.statement();
+        if (inlineStmt) body = [inlineStmt];
+      } else {
+        this.consumeLineEnd();
+        body = this.parseIndentedBlock(baseCol);
+      }
+
+      return {
+        type: "FunctionDeclaration",
+        name: fnName,
+        params,
+        body,
+        line,
+      };
     }
 
     // 2. Handle switch block: switch expr ...
@@ -286,6 +325,7 @@ export class PineParser {
 
     while (this.match("OR")) {
       const op = this.previous().value;
+      this.consumeLineEnd();
       const right = this.logicalAnd();
       expr = {
         type: "BinaryExpression",
@@ -304,6 +344,7 @@ export class PineParser {
 
     while (this.match("AND")) {
       const op = this.previous().value;
+      this.consumeLineEnd();
       const right = this.equality();
       expr = {
         type: "BinaryExpression",

@@ -9,6 +9,7 @@ import {
   type PineBarColor,
   type PineBgColor,
   type PineHLine,
+  type PineLabelRecord,
   type PineAlertCondition,
   type PineInputDef,
   type PineDiagnosticInfo,
@@ -21,6 +22,7 @@ export type {
   PineBarColor,
   PineBgColor,
   PineHLine,
+  PineLabelRecord,
   PineAlertCondition,
   PineInputDef,
   PineDiagnosticInfo,
@@ -36,6 +38,7 @@ export interface PineCompilationResult {
   barColors: PineBarColor[];
   bgColors: PineBgColor[];
   hlines: PineHLine[];
+  labels: PineLabelRecord[];
   alerts: PineAlertCondition[];
   inputs: PineInputDef[];
   diagnostics?: PineDiagnosticInfo;
@@ -74,6 +77,7 @@ export function executePineScript(
       barColors: [],
       bgColors: [],
       hlines: [],
+      labels: [],
       alerts: [],
       inputs: [],
       logs: ["Error: No market candle data available to execute script."],
@@ -119,6 +123,7 @@ export function executePineScript(
         barColors: [],
         bgColors: [],
         hlines: [],
+        labels: [],
         alerts: output.alertConditions,
         inputs: output.inputs,
         diagnostics: output.diagnostics,
@@ -134,6 +139,7 @@ export function executePineScript(
     if (output.markers.length > 0) summaryParts.push(`${output.markers.length} signal marker(s)`);
     if (output.fills.length > 0) summaryParts.push(`${output.fills.length} fill cloud(s)`);
     if (output.hlines.length > 0) summaryParts.push(`${output.hlines.length} hline(s)`);
+    if (output.labels.length > 0) summaryParts.push(`${output.labels.length} label(s)`);
     if (output.alertConditions.length > 0) summaryParts.push(`${output.alertConditions.length} alert condition(s)`);
     if (output.inputs.length > 0) summaryParts.push(`${output.inputs.length} input(s)`);
 
@@ -151,6 +157,7 @@ export function executePineScript(
       barColors: output.barColors,
       bgColors: output.bgColors,
       hlines: output.hlines,
+      labels: output.labels,
       alerts: output.alertConditions,
       inputs: output.inputs,
       diagnostics: output.diagnostics,
@@ -170,6 +177,7 @@ export function executePineScript(
       barColors: [],
       bgColors: [],
       hlines: [],
+      labels: [],
       alerts: [],
       inputs: [],
       scriptVersion,

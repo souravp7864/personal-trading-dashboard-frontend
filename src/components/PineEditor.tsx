@@ -180,6 +180,7 @@ export default function PineEditor({
         },
         customPlots: res.plots,
         customHLines: res.hlines,
+        customLabels: res.labels,
         customMarkers: res.markers,
         customFills: res.fills,
         customBarColors: res.barColors,

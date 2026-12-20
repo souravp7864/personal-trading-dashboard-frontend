@@ -55,6 +55,13 @@ export interface PineCustomHLine {
   title?: string;
 }
 
+export interface PineCustomLabel {
+  id: string;
+  price: number;
+  text: string;
+  color: string;
+}
+
 export interface PineCustomMarker {
   time: number;
   position: "aboveBar" | "belowBar" | "inBar";
@@ -157,6 +164,7 @@ export interface ActiveIndicator {
   colors: Record<string, string>;
   customPlots?: PineCustomPlot[];
   customHLines?: PineCustomHLine[];
+  customLabels?: PineCustomLabel[];
   customMarkers?: PineCustomMarker[];
   customFills?: PineCustomFill[];
   customBarColors?: PineCustomBarColor[];

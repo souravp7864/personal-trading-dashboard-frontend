@@ -6,6 +6,7 @@ import {
   CandlestickSeries,
   BarSeries,
   LineSeries,
+  LineType,
   AreaSeries,
   BaselineSeries,
   HistogramSeries,
@@ -323,6 +324,12 @@ export default function MainChart({
         : ind.visible && ind.customBgColors
         ? ind.customBgColors
         : []
+    );
+  }, [activeIndicators]);
+
+  const allCustomLabels = useMemo(() => {
+    return activeIndicators.flatMap((ind) =>
+      ind.visible && ind.customLabels ? ind.customLabels : []
     );
   }, [activeIndicators]);
 
@@ -1184,6 +1191,7 @@ export default function MainChart({
                 color,
                 lineWidth,
                 lineStyle: lineStyleNum,
+                ...(plot.plotType === "step" ? { lineType: LineType.WithSteps } : {}),
                 priceLineVisible: false,
                 ...(isLevelLine || ind.showPaneLabels === false || ind.labelsOnPriceScale === false
                   ? { lastValueVisible: false }
@@ -1983,6 +1991,7 @@ export default function MainChart({
             timezone={settings?.timezone}
             sessionBreaks={sessionBreaksConfig}
             customPlots={allCustomPlots}
+            customLabels={allCustomLabels}
             customFills={allCustomFills}
             customBgColors={allCustomBgColors}
             signalMarkers={allSignalMarkers}

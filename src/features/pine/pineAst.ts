@@ -12,7 +12,16 @@ export type StatementNode =
   | AssignmentStatementNode
   | TupleAssignmentStatementNode
   | IfStatementNode
+  | FunctionDeclarationNode
   | ExpressionStatementNode;
+
+export interface FunctionDeclarationNode {
+  type: "FunctionDeclaration";
+  name: string;
+  params: string[];
+  body: StatementNode[];
+  line: number;
+}
 
 export interface AssignmentStatementNode {
   type: "AssignmentStatement";

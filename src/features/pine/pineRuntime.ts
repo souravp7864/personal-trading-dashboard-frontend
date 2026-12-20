@@ -3,6 +3,7 @@ import type {
   ExpressionNode,
   StatementNode,
   CallArgument,
+  FunctionDeclarationNode,
 } from "./pineAst";
 import { computeATR } from "../indicators/calculations";
 
@@ -124,6 +125,7 @@ export interface PineExecutionOutput {
   barColors: PineBarColor[];
   bgColors: PineBgColor[];
   hlines: PineHLine[];
+  labels: PineLabelRecord[];
   alertConditions: PineAlertCondition[];
   inputs: PineInputDef[];
   diagnostics: PineDiagnosticInfo;
@@ -153,7 +155,7 @@ interface PineLineRecord {
   ySeries?: number[];
 }
 
-interface PineLabelRecord {
+export interface PineLabelRecord {
   id: string;
   price: number;
   text: string;
@@ -189,6 +191,7 @@ export class PineRuntime {
   private logs: string[] = [];
   private lineObjects: Map<string, PineLineRecord> = new Map();
   private labelObjects: Map<string, PineLabelRecord> = new Map();
+  private userFunctions: Map<string, FunctionDeclarationNode> = new Map();
   private nextObjId = 1;
 
   // Output containers
@@ -361,11 +364,15 @@ export class PineRuntime {
     this.scope.set("plot.style_histogram", "histogram");
   }
 
-  private executeBlock(statements: StatementNode[]) {
+  private executeBlock(statements: StatementNode[]): PineValue {
+    let lastVal: PineValue = undefined;
     for (const stmt of statements) {
-      if (stmt.type === "AssignmentStatement") {
+      if (stmt.type === "FunctionDeclaration") {
+        this.userFunctions.set(stmt.name, stmt);
+      } else if (stmt.type === "AssignmentStatement") {
         const val = this.evalExpression(stmt.value);
         this.scope.set(stmt.target, val);
+        lastVal = val;
       } else if (stmt.type === "TupleAssignmentStatement") {
         const val = this.evalExpression(stmt.value);
         if (Array.isArray(val) && stmt.targets.length > 0 && Array.isArray(val[0])) {
@@ -375,20 +382,22 @@ export class PineRuntime {
         } else {
           stmt.targets.forEach((t) => this.scope.set(t, val));
         }
+        lastVal = val;
       } else if (stmt.type === "IfStatement") {
         const testVal = this.evalExpression(stmt.test);
         const cond = Array.isArray(testVal)
           ? Boolean(testVal[testVal.length - 1])
           : Boolean(testVal);
         if (cond) {
-          this.executeBlock(stmt.consequent);
+          lastVal = this.executeBlock(stmt.consequent);
         } else if (stmt.alternate) {
-          this.executeBlock(stmt.alternate);
+          lastVal = this.executeBlock(stmt.alternate);
         }
       } else if (stmt.type === "ExpressionStatement") {
-        this.evalExpression(stmt.expression);
+        lastVal = this.evalExpression(stmt.expression);
       }
     }
+    return lastVal;
   }
 
   public execute(statements: StatementNode[]): PineExecutionOutput {
@@ -628,6 +637,9 @@ export class PineRuntime {
       barColors: this.barColors,
       bgColors: this.bgColors,
       hlines: this.hlines,
+      labels: Array.from(this.labelObjects.values()).filter(
+        (lb) => Number.isFinite(lb.price) && lb.text.trim().length > 0
+      ),
       alertConditions: this.alertConditions,
       inputs: this.inputs,
       diagnostics,
@@ -1195,6 +1207,30 @@ export class PineRuntime {
       return undefined;
     }
 
+    if (callee === "label.set_text") {
+      const named = this.evalArgs(rawArgs);
+      const ref = named.get("id") ?? named.get("0");
+      const text = String(named.get("text") ?? named.get("1") ?? "");
+      if (ref && typeof ref === "object" && "type" in ref && ref.type === "labelRef") {
+        const rec = this.labelObjects.get(ref.id);
+        if (rec) rec.text = text;
+      }
+      return undefined;
+    }
+
+    if (callee === "label.set_textcolor" || callee === "label.set_color") {
+      const named = this.evalArgs(rawArgs);
+      const ref = named.get("id") ?? named.get("0");
+      const rawColor = named.get("color") ?? named.get("1");
+      if (ref && typeof ref === "object" && "type" in ref && ref.type === "labelRef") {
+        const rec = this.labelObjects.get(ref.id);
+        if (rec && callee === "label.set_textcolor") {
+          rec.color = this.resolveColorString(rawColor, rec.color);
+        }
+      }
+      return undefined;
+    }
+
     if (callee === "label.delete") {
       const named = this.evalArgs(rawArgs);
       const ref = named.get("id") ?? named.get("0");
@@ -1381,6 +1417,23 @@ export class PineRuntime {
     // array.* stubs (return 0/empty to avoid crashing)
     if (callee.startsWith("array.")) {
       return undefined;
+    }
+
+    const userFn = this.userFunctions.get(callee);
+    if (userFn) {
+      const named = this.evalArgs(rawArgs);
+      const savedScope = new Map(this.scope);
+      userFn.params.forEach((paramName, idx) => {
+        const val = named.get(paramName) ?? named.get(String(idx));
+        this.scope.set(paramName, val);
+      });
+      let fnResult: PineValue = undefined;
+      try {
+        fnResult = this.executeBlock(userFn.body);
+      } finally {
+        this.scope = savedScope;
+      }
+      return fnResult;
     }
 
     this.logs.push(`Unknown function call: ${callee}()`);

@@ -4,6 +4,7 @@ import type { ChartDrawing, DrawingPoint, DrawingType } from "../types/drawing";
 import type { Candle } from "../types/market";
 import type {
   PineCustomPlot,
+  PineCustomLabel,
   PineCustomFill,
   PineCustomBgColor,
   PineCustomMarker,
@@ -29,6 +30,7 @@ interface DrawingCanvasProps {
     lineStyle: "dashed" | "dotted" | "solid";
   };
   customPlots?: PineCustomPlot[];
+  customLabels?: PineCustomLabel[];
   customFills?: PineCustomFill[];
   customBgColors?: PineCustomBgColor[];
   signalMarkers?: PineCustomMarker[];
@@ -54,6 +56,7 @@ const DrawingCanvas = memo(function DrawingCanvas({
   timezone,
   sessionBreaks,
   customPlots,
+  customLabels,
   customFills,
   customBgColors,
   signalMarkers,
@@ -68,6 +71,7 @@ const DrawingCanvas = memo(function DrawingCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafIdRef = useRef<number | null>(null);
   const downPosRef = useRef<{ x: number; y: number } | null>(null);
+  const liveDragDrawingRef = useRef<ChartDrawing | null>(null);
   const [startPoint, setStartPoint] = useState<DrawingPoint | null>(null);
   const [currentMouse, setCurrentMouse] = useState<DrawingPoint | null>(null);
   const [multiPoints, setMultiPoints] = useState<DrawingPoint[]>([]);
@@ -333,24 +337,46 @@ const DrawingCanvas = memo(function DrawingCanvas({
       bgCtx.setLineDash([]);
     }
 
-    // 0d. Draw MTF / Level Line labels (PDH, PDL, PWH, PWL, PMH, PML) directly on the chart
-    if (customPlots && customPlots.length > 0) {
+    // 0d. Draw MTF / Level Line labels (PDH, PDL, PWH, PWL, PMH, PML, P, R1-R3, S1-S3) on the right side
+    {
       const rightScaleW = Math.max(50, chart.priceScale("right").width());
-      ctx.font = "600 11px sans-serif";
+      ctx.font = "700 11px -apple-system, BlinkMacSystemFont, sans-serif";
       ctx.textBaseline = "middle";
       const drawnYs: number[] = [];
 
-      for (const plot of customPlots) {
-        if (!plot.id?.startsWith("line_") || plot.visible === false || !plot.title || !plot.data?.length) {
-          continue;
-        }
-        const lastPt = plot.data[plot.data.length - 1];
-        if (!lastPt || !Number.isFinite(lastPt.value)) continue;
-        const x = timeScale.timeToCoordinate(lastPt.time as unknown as Time);
-        const rawY = mainSeries.priceToCoordinate(lastPt.value);
-        if (x === null || rawY === null || rawY < 8 || rawY > canvas.height - 8) continue;
+      const items: { text: string; price: number; color: string; x: number }[] = [];
 
-        let labelY: number = rawY;
+      if (customLabels && customLabels.length > 0 && candles.length > 0) {
+        const lastCandleTime = candles[candles.length - 1].time;
+        const lastX = timeScale.timeToCoordinate(lastCandleTime as unknown as Time);
+        if (lastX !== null) {
+          for (const lb of customLabels) {
+            if (!lb.text || !Number.isFinite(lb.price)) continue;
+            items.push({ text: lb.text, price: lb.price, color: lb.color || "#2962ff", x: lastX });
+          }
+        }
+      }
+
+      if (customPlots && customPlots.length > 0) {
+        for (const plot of customPlots) {
+          if (!plot.id?.startsWith("line_") || plot.visible === false || !plot.title || !plot.data?.length) {
+            continue;
+          }
+          const lastPt = plot.data[plot.data.length - 1];
+          if (!lastPt || !Number.isFinite(lastPt.value)) continue;
+          const x = timeScale.timeToCoordinate(lastPt.time as unknown as Time);
+          if (x === null) continue;
+          items.push({ text: plot.title, price: lastPt.value, color: plot.color || "#2962ff", x });
+        }
+      }
+
+      const positioned = items
+        .map((it) => ({ ...it, rawY: mainSeries.priceToCoordinate(it.price) as number | null }))
+        .filter((it): it is typeof it & { rawY: number } => it.rawY !== null && it.rawY >= 8 && it.rawY <= canvas.height - 8)
+        .sort((a, b) => a.rawY - b.rawY);
+
+      for (const it of positioned) {
+        let labelY = it.rawY;
         for (const prevY of drawnYs) {
           if (Math.abs(labelY - prevY) < 13) {
             labelY = prevY + 13;
@@ -358,12 +384,12 @@ const DrawingCanvas = memo(function DrawingCanvas({
         }
         drawnYs.push(labelY);
 
-        const textW = ctx.measureText(plot.title).width;
+        const textW = ctx.measureText(it.text).width;
         const maxLabelX = canvas.width - rightScaleW - textW - 6;
-        const labelX = Math.max(4, Math.min(x + 8, maxLabelX));
+        const labelX = Math.max(4, Math.min(it.x + 10, maxLabelX));
 
-        ctx.fillStyle = plot.color || "#2962ff";
-        ctx.fillText(plot.title, labelX, labelY);
+        ctx.fillStyle = it.color;
+        ctx.fillText(it.text, labelX, labelY);
       }
       ctx.textBaseline = "alphabetic";
     }
@@ -847,7 +873,11 @@ const DrawingCanvas = memo(function DrawingCanvas({
     // 1. Draw committed drawings (unless hidden)
     if (!hideAllDrawings) {
       drawings.forEach((d) => {
-        renderDrawingItem(d, d.id === selectedDrawingId);
+        const effective =
+          liveDragDrawingRef.current && liveDragDrawingRef.current.id === d.id
+            ? liveDragDrawingRef.current
+            : d;
+        renderDrawingItem(effective, d.id === selectedDrawingId);
       });
     }
 
@@ -905,6 +935,8 @@ const DrawingCanvas = memo(function DrawingCanvas({
     sessionBreakTimes,
     preparedFills,
     customPlots,
+    customLabels,
+    candles,
     customBgColors,
     signalMarkers,
     candleMap,
@@ -973,75 +1005,106 @@ const DrawingCanvas = memo(function DrawingCanvas({
     };
   }, [chart, scheduleRedraw]);
 
-  // ── Hit-testing & Keyboard Delete for Individual Drawing Selection ───
+  // ── Hit-testing, Direct Drag-to-Move, Handle Resize & Keyboard Delete ───
   useEffect(() => {
     if (!chart || !mainSeries || !onSelectDrawing) return;
     const parentEl = canvasRef.current?.parentElement;
     if (!parentEl) return;
 
-    let downX = 0;
-    let downY = 0;
-
-    const handleDown = (e: PointerEvent) => {
-      downX = e.clientX;
-      downY = e.clientY;
+    const getCoordsFromClient = (clientX: number, clientY: number): DrawingPoint | null => {
+      const canvas = canvasRef.current;
+      if (!canvas || candles.length === 0) return null;
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      const priceVal = mainSeries.coordinateToPrice(y);
+      if (priceVal === null) return null;
+      let finalTime = chart.timeScale().coordinateToTime(x) as number | null;
+      if (finalTime === null) {
+        const lastCandle = candles[candles.length - 1];
+        const prevCandle = candles[candles.length - 2];
+        const barStep =
+          lastCandle && prevCandle ? Math.max(1, lastCandle.time - prevCandle.time) : 3600;
+        const logical = chart.timeScale().coordinateToLogical(x);
+        if (logical !== null && lastCandle) {
+          const offsetBars = (logical as number) - (candles.length - 1);
+          finalTime = Math.round(lastCandle.time + offsetBars * barStep);
+        } else {
+          finalTime = lastCandle.time;
+        }
+      }
+      return { time: finalTime, price: Number(Number(priceVal).toFixed(6)) };
     };
 
-    const handleUp = (e: PointerEvent) => {
-      if (activeTool !== "cursor" || e.button !== 0) return;
-      if ((e.target as HTMLElement | null)?.closest(".drawing-floating-bar, .crosshair-plus-anchor")) {
-        return;
-      }
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 10) return;
+    const distToSegment = (
+      px0: number,
+      py0: number,
+      ax: number,
+      ay: number,
+      bx: number,
+      by: number,
+      clampMode: "segment" | "ray" | "line" = "segment"
+    ) => {
+      const dx = bx - ax;
+      const dy = by - ay;
+      const lenSq = dx * dx + dy * dy;
+      if (lenSq === 0) return Math.hypot(px0 - ax, py0 - ay);
+      let t = ((px0 - ax) * dx + (py0 - ay) * dy) / lenSq;
+      if (clampMode === "segment") t = Math.max(0, Math.min(1, t));
+      else if (clampMode === "ray") t = Math.max(0, t);
+      return Math.hypot(px0 - (ax + t * dx), py0 - (ay + t * dy));
+    };
 
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
-      const px = e.clientX - rect.left;
-      const py = e.clientY - rect.top;
-      if (lockAllDrawings || hideAllDrawings) {
-        onSelectDrawing(null);
-        return;
-      }
-      const distToSegment = (
-        px0: number,
-        py0: number,
-        ax: number,
-        ay: number,
-        bx: number,
-        by: number,
-        clampMode: "segment" | "ray" | "line" = "segment"
-      ) => {
-        const dx = bx - ax;
-        const dy = by - ay;
-        const lenSq = dx * dx + dy * dy;
-        if (lenSq === 0) return Math.hypot(px0 - ax, py0 - ay);
-        let t = ((px0 - ax) * dx + (py0 - ay) * dy) / lenSq;
-        if (clampMode === "segment") t = Math.max(0, Math.min(1, t));
-        else if (clampMode === "ray") t = Math.max(0, t);
-        return Math.hypot(px0 - (ax + t * dx), py0 - (ay + t * dy));
-      };
+    type HitResult = {
+      drawing: ChartDrawing;
+      mode: "move" | "p1" | "p2" | "point";
+      pointIndex?: number;
+    };
 
-      let hitId: string | null = null;
+    const hitTest = (px: number, py: number): HitResult | null => {
+      // 1. Prefer anchor handles on currently selected drawing for precise resizing
+      if (selectedDrawingId) {
+        const sel = drawings.find((d) => d.id === selectedDrawingId);
+        if (sel) {
+          const x1 = timeToX(sel.p1.time);
+          const y1 = mainSeries.priceToCoordinate(sel.p1.price);
+          if (sel.points && sel.points.length > 0 && sel.type !== "brush" && sel.type !== "highlighter") {
+            for (let k = 0; k < sel.points.length; k++) {
+              const hx = timeToX(sel.points[k].time);
+              const hy = mainSeries.priceToCoordinate(sel.points[k].price);
+              if (hx !== null && hy !== null && Math.hypot(px - hx, py - hy) <= 12) {
+                return { drawing: sel, mode: "point", pointIndex: k };
+              }
+            }
+          } else if (sel.p2 && x1 !== null && y1 !== null) {
+            const x2 = timeToX(sel.p2.time);
+            const y2 = mainSeries.priceToCoordinate(sel.p2.price);
+            if (x2 !== null && y2 !== null && Math.hypot(px - x2, py - y2) <= 12) {
+              return { drawing: sel, mode: "p2" };
+            }
+            if (Math.hypot(px - x1, py - y1) <= 12) {
+              return { drawing: sel, mode: "p1" };
+            }
+          }
+        }
+      }
+
+      // 2. Body hit-test (topmost first)
       for (let i = drawings.length - 1; i >= 0; i--) {
         const d = drawings[i];
         const x1 = timeToX(d.p1.time);
         const y1 = mainSeries.priceToCoordinate(d.p1.price);
         if (d.type === "horizontal" && y1 !== null && Math.abs(py - y1) <= 10) {
-          hitId = d.id;
-          break;
+          return { drawing: d, mode: "move" };
         }
         if (d.type === "horizontal_ray" && x1 !== null && y1 !== null && px >= x1 - 10 && Math.abs(py - y1) <= 10) {
-          hitId = d.id;
-          break;
+          return { drawing: d, mode: "move" };
         }
         if (d.type === "vertical" && x1 !== null && Math.abs(px - x1) <= 10) {
-          hitId = d.id;
-          break;
+          return { drawing: d, mode: "move" };
         }
         if (d.type === "crossline" && ((x1 !== null && Math.abs(px - x1) <= 10) || (y1 !== null && Math.abs(py - y1) <= 10))) {
-          hitId = d.id;
-          break;
+          return { drawing: d, mode: "move" };
         }
         if (
           (d.type === "text" || d.type === "icon_stamp" || d.type === "price_label") &&
@@ -1052,8 +1115,7 @@ const DrawingCanvas = memo(function DrawingCanvas({
           py >= y1 - 24 &&
           py <= y1 + 24
         ) {
-          hitId = d.id;
-          break;
+          return { drawing: d, mode: "move" };
         }
         if (d.points && d.points.length > 0) {
           const ptsPx = d.points
@@ -1073,46 +1135,32 @@ const DrawingCanvas = memo(function DrawingCanvas({
               }
             }
           }
-          if (hitPoly) {
-            hitId = d.id;
-            break;
-          }
+          if (hitPoly) return { drawing: d, mode: "move" };
         }
         if (d.p2 && x1 !== null && y1 !== null) {
           const x2 = timeToX(d.p2.time);
           const y2 = mainSeries.priceToCoordinate(d.p2.price);
           if (x2 === null || y2 === null) continue;
           if (d.type === "trendline" || d.type === "info_line" || d.type === "arrow") {
-            if (distToSegment(px, py, x1, y1, x2, y2, "segment") <= 10) {
-              hitId = d.id;
-              break;
-            }
+            if (distToSegment(px, py, x1, y1, x2, y2, "segment") <= 10) return { drawing: d, mode: "move" };
           } else if (d.type === "ray") {
-            if (distToSegment(px, py, x1, y1, x2, y2, "ray") <= 10) {
-              hitId = d.id;
-              break;
-            }
+            if (distToSegment(px, py, x1, y1, x2, y2, "ray") <= 10) return { drawing: d, mode: "move" };
           } else if (d.type === "extended_line") {
-            if (distToSegment(px, py, x1, y1, x2, y2, "line") <= 10) {
-              hitId = d.id;
-              break;
-            }
+            if (distToSegment(px, py, x1, y1, x2, y2, "line") <= 10) return { drawing: d, mode: "move" };
           } else if (d.type === "parallel_channel") {
             if (
               distToSegment(px, py, x1, y1, x2, y2) <= 10 ||
               distToSegment(px, py, x1, y1 + 36, x2, y2 + 36) <= 10 ||
               (px >= Math.min(x1, x2) - 6 && px <= Math.max(x1, x2) + 6 && py >= Math.min(y1, y2) - 6 && py <= Math.max(y1, y2) + 42)
             ) {
-              hitId = d.id;
-              break;
+              return { drawing: d, mode: "move" };
             }
           } else if (d.type === "callout") {
             if (
               distToSegment(px, py, x1, y1, x2, y2) <= 10 ||
               (px >= x2 - 8 && px <= x2 + 110 && py >= y2 - 22 && py <= y2 + 10)
             ) {
-              hitId = d.id;
-              break;
+              return { drawing: d, mode: "move" };
             }
           } else if (d.type === "fib_retracement" || d.type === "fib_extension") {
             const leftX = Math.min(x1, x2);
@@ -1120,8 +1168,7 @@ const DrawingCanvas = memo(function DrawingCanvas({
             const topY = Math.min(y1, y2) - 16;
             const botY = Math.max(y1, y2) + 16;
             if (px >= leftX - 8 && px <= rightX + 8 && py >= topY && py <= botY) {
-              hitId = d.id;
-              break;
+              return { drawing: d, mode: "move" };
             }
           } else if (d.type === "long_position" || d.type === "short_position") {
             const rx = Math.min(x1, x2);
@@ -1133,8 +1180,7 @@ const DrawingCanvas = memo(function DrawingCanvas({
             const minY = Math.min(y1, targetY, stopY) - 8;
             const maxY = Math.max(y1, targetY, stopY) + 8;
             if (px >= rx - 8 && px <= rx + rw + 8 && py >= minY && py <= maxY) {
-              hitId = d.id;
-              break;
+              return { drawing: d, mode: "move" };
             }
           } else if (d.type === "long_call" || d.type === "long_put") {
             const rx = Math.min(x1, x2);
@@ -1142,8 +1188,7 @@ const DrawingCanvas = memo(function DrawingCanvas({
             const minY = Math.min(y1, y2) - 14;
             const maxY = Math.max(y1, y2) + 32;
             if (px >= rx - 8 && px <= rx + rw + 8 && py >= minY && py <= maxY) {
-              hitId = d.id;
-              break;
+              return { drawing: d, mode: "move" };
             }
           } else {
             const rx = Math.min(x1, x2);
@@ -1151,13 +1196,193 @@ const DrawingCanvas = memo(function DrawingCanvas({
             const rw = Math.abs(x2 - x1);
             const rh = Math.abs(y2 - y1);
             if (px >= rx - 8 && px <= rx + rw + 8 && py >= ry - 8 && py <= ry + rh + 8) {
-              hitId = d.id;
-              break;
+              return { drawing: d, mode: "move" };
             }
           }
         }
       }
-      onSelectDrawing(hitId);
+      return null;
+    };
+
+    let dragState: {
+      orig: ChartDrawing;
+      mode: "move" | "p1" | "p2" | "point";
+      pointIndex?: number;
+      startPt: DrawingPoint;
+      startX: number;
+      startY: number;
+      moved: boolean;
+    } | null = null;
+    let downX = 0;
+    let downY = 0;
+
+    const restoreChartScroll = () => {
+      try {
+        chart.applyOptions({
+          handleScroll: {
+            mouseWheel: true,
+            pressedMouseMove: true,
+            horzTouchDrag: true,
+            vertTouchDrag: true,
+          },
+        });
+      } catch {
+        /* ignore */
+      }
+    };
+
+    const handleDown = (e: PointerEvent) => {
+      downX = e.clientX;
+      downY = e.clientY;
+      if (activeTool !== "cursor" || e.button !== 0) return;
+      if (lockAllDrawings || hideAllDrawings || !onUpdateDrawing) return;
+      if ((e.target as HTMLElement | null)?.closest(".drawing-floating-bar, .crosshair-plus-anchor")) {
+        return;
+      }
+
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+
+      const hit = hitTest(px, py);
+      if (!hit) return;
+
+      const startPt = getCoordsFromClient(e.clientX, e.clientY);
+      if (!startPt) return;
+
+      dragState = {
+        orig: {
+          ...hit.drawing,
+          p1: { ...hit.drawing.p1 },
+          p2: hit.drawing.p2 ? { ...hit.drawing.p2 } : undefined,
+          points: hit.drawing.points ? hit.drawing.points.map((p) => ({ ...p })) : undefined,
+        },
+        mode: hit.mode,
+        pointIndex: hit.pointIndex,
+        startPt,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+      };
+      liveDragDrawingRef.current = hit.drawing;
+      onSelectDrawing(hit.drawing.id);
+
+      // Prevent Lightweight Charts from panning while dragging the drawing
+      e.stopPropagation();
+      e.preventDefault();
+      try {
+        chart.applyOptions({
+          handleScroll: {
+            mouseWheel: true,
+            pressedMouseMove: false,
+            horzTouchDrag: false,
+            vertTouchDrag: false,
+          },
+        });
+      } catch {
+        /* ignore */
+      }
+      parentEl.style.cursor = "grabbing";
+    };
+
+    const handleMove = (e: PointerEvent) => {
+      if (!dragState) {
+        if (activeTool === "cursor" && !lockAllDrawings && !hideAllDrawings) {
+          const canvas = canvasRef.current;
+          if (!canvas) return;
+          const rect = canvas.getBoundingClientRect();
+          const px = e.clientX - rect.left;
+          const py = e.clientY - rect.top;
+          if (px >= 0 && py >= 0 && px <= rect.width && py <= rect.height) {
+            const hit = hitTest(px, py);
+            parentEl.style.cursor = hit
+              ? hit.mode === "move"
+                ? "move"
+                : "grab"
+              : "";
+          }
+        }
+        return;
+      }
+
+      const dist = Math.hypot(e.clientX - dragState.startX, e.clientY - dragState.startY);
+      if (dist > 2) dragState.moved = true;
+
+      const currPt = getCoordsFromClient(e.clientX, e.clientY);
+      if (!currPt) return;
+
+      const dt = currPt.time - dragState.startPt.time;
+      const dp = currPt.price - dragState.startPt.price;
+      const orig = dragState.orig;
+
+      let updated: ChartDrawing;
+      if (dragState.mode === "p1") {
+        updated = { ...orig, p1: currPt };
+      } else if (dragState.mode === "p2") {
+        updated = { ...orig, p2: currPt };
+      } else if (dragState.mode === "point" && orig.points && dragState.pointIndex !== undefined) {
+        const nextPts = orig.points.map((pt, idx) =>
+          idx === dragState!.pointIndex ? currPt : pt
+        );
+        updated = {
+          ...orig,
+          p1: nextPts[0],
+          points: nextPts,
+        };
+      } else {
+        updated = {
+          ...orig,
+          p1: { time: Math.round(orig.p1.time + dt), price: Number((orig.p1.price + dp).toFixed(6)) },
+          p2: orig.p2
+            ? { time: Math.round(orig.p2.time + dt), price: Number((orig.p2.price + dp).toFixed(6)) }
+            : undefined,
+          points: orig.points
+            ? orig.points.map((pt) => ({
+                time: Math.round(pt.time + dt),
+                price: Number((pt.price + dp).toFixed(6)),
+              }))
+            : undefined,
+        };
+      }
+
+      liveDragDrawingRef.current = updated;
+      scheduleRedraw();
+    };
+
+    const handleUp = (e: PointerEvent) => {
+      if (dragState) {
+        const finished = dragState;
+        const finalDrawing = liveDragDrawingRef.current;
+        dragState = null;
+        liveDragDrawingRef.current = null;
+        restoreChartScroll();
+        parentEl.style.cursor = "";
+        if (finished.moved && finalDrawing && onUpdateDrawing) {
+          onUpdateDrawing(finalDrawing);
+        }
+        e.stopPropagation();
+        return;
+      }
+
+      if (activeTool !== "cursor" || e.button !== 0) return;
+      if ((e.target as HTMLElement | null)?.closest(".drawing-floating-bar, .crosshair-plus-anchor")) {
+        return;
+      }
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 10) return;
+
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      if (lockAllDrawings || hideAllDrawings) {
+        onSelectDrawing(null);
+        return;
+      }
+      const hit = hitTest(px, py);
+      onSelectDrawing(hit ? hit.drawing.id : null);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -1169,15 +1394,37 @@ const DrawingCanvas = memo(function DrawingCanvas({
       }
     };
 
-    parentEl.addEventListener("pointerdown", handleDown);
-    parentEl.addEventListener("pointerup", handleUp);
+    parentEl.addEventListener("pointerdown", handleDown, true);
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
-      parentEl.removeEventListener("pointerdown", handleDown);
-      parentEl.removeEventListener("pointerup", handleUp);
+      parentEl.removeEventListener("pointerdown", handleDown, true);
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
       window.removeEventListener("keydown", handleKeyDown);
+      if (dragState) {
+        dragState = null;
+        liveDragDrawingRef.current = null;
+        restoreChartScroll();
+        parentEl.style.cursor = "";
+      }
     };
-  }, [chart, mainSeries, activeTool, drawings, selectedDrawingId, lockAllDrawings, hideAllDrawings, onSelectDrawing, onDeleteDrawing, timeToX]);
+  }, [
+    chart,
+    mainSeries,
+    candles,
+    activeTool,
+    drawings,
+    selectedDrawingId,
+    lockAllDrawings,
+    hideAllDrawings,
+    onSelectDrawing,
+    onUpdateDrawing,
+    onDeleteDrawing,
+    timeToX,
+    scheduleRedraw,
+  ]);
 
   // ── Resize Observer for Canvas buffer size ───────────────────────────
   useEffect(() => {
