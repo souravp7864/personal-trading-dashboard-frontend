@@ -344,6 +344,7 @@ const DrawingCanvas = memo(function DrawingCanvas({
       ctx.textBaseline = "middle";
       const drawnYs: number[] = [];
 
+      const seenTexts = new Set<string>();
       const items: { text: string; price: number; color: string; x: number }[] = [];
 
       if (customLabels && customLabels.length > 0 && candles.length > 0) {
@@ -351,8 +352,10 @@ const DrawingCanvas = memo(function DrawingCanvas({
         const lastX = timeScale.timeToCoordinate(lastCandleTime as unknown as Time);
         if (lastX !== null) {
           for (const lb of customLabels) {
-            if (!lb.text || !Number.isFinite(lb.price)) continue;
-            items.push({ text: lb.text, price: lb.price, color: lb.color || "#2962ff", x: lastX });
+            const txt = (lb.text || "").trim();
+            if (!txt || !Number.isFinite(lb.price) || seenTexts.has(txt)) continue;
+            seenTexts.add(txt);
+            items.push({ text: txt, price: lb.price, color: lb.color || "#2962ff", x: lastX });
           }
         }
       }
@@ -362,11 +365,14 @@ const DrawingCanvas = memo(function DrawingCanvas({
           if (!plot.id?.startsWith("line_") || plot.visible === false || !plot.title || !plot.data?.length) {
             continue;
           }
+          const txt = plot.title.trim();
+          if (seenTexts.has(txt)) continue;
           const lastPt = plot.data[plot.data.length - 1];
           if (!lastPt || !Number.isFinite(lastPt.value)) continue;
           const x = timeScale.timeToCoordinate(lastPt.time as unknown as Time);
           if (x === null) continue;
-          items.push({ text: plot.title, price: lastPt.value, color: plot.color || "#2962ff", x });
+          seenTexts.add(txt);
+          items.push({ text: txt, price: lastPt.value, color: plot.color || "#2962ff", x });
         }
       }
 

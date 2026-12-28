@@ -1458,7 +1458,23 @@ export class PineRuntime {
 
     // Resample candles into higher timeframe bars
     const resampled = this.resampleCandles(tf);
+    if (resampled.length < 2 && (tf === "w" || tf === "1w" || tf === "m" || tf === "mo" || tf === "1mo")) {
+      this.logs.push(
+        `Notice: Not enough loaded candle history for previous "${tf.toUpperCase()}" high/low — scroll left to load older candles.`
+      );
+    }
     const subRuntime = new PineRuntime(resampled, { timeframe: tf, version: this.version });
+
+    // Inherit user-defined scalar inputs/variables (e.g. fastLength, slowLength)
+    // without overwriting subRuntime's own OHLCV / barstate / timeframe bindings.
+    const reservedPrefixes = ["barstate.", "timeframe.", "syminfo.", "color.", "shape.", "location.", "plot.", "line.", "label.", "barmerge.", "size."];
+    const reservedNames = new Set(["open", "high", "low", "close", "volume", "hl2", "hlc3", "ohlc4", "hlcc4", "time", "bar_index", "na"]);
+    for (const [k, v] of this.scope.entries()) {
+      if (reservedNames.has(k) || reservedPrefixes.some((p) => k.startsWith(p))) continue;
+      if (typeof v === "number" || typeof v === "boolean" || typeof v === "string") {
+        subRuntime.scope.set(k, v);
+      }
+    }
 
     if (exprNode.type === "ArrayLiteral") {
       return exprNode.elements.map((el) => {
@@ -1469,7 +1485,7 @@ export class PineRuntime {
 
     const subVal = subRuntime.evalExpression(exprNode);
 
-    // Broadcast resampled result back to original candle timeframe using step interpolation
+    // Broadcast resampled result back to original candle timeframe
     return this.broadcastToCandles(resampled, subVal);
   }
 
@@ -1570,13 +1586,31 @@ export class PineRuntime {
 
   private broadcastToCandles(resampled: Candle[], resampledVal: PineValue): PineValue {
     if (!Array.isArray(resampledVal)) return resampledVal;
+    if (resampled.length === 0 || this.N === 0) return [];
 
-    const timeMap = new Map<number, number | boolean | string>();
-    for (let i = 0; i < resampled.length; i++) {
-      timeMap.set(resampled[i].time, (resampledVal as (number | boolean | string)[])[i]);
+    // Boolean series (e.g. crossover/crossunder signals): emit `true` only once per
+    // higher-timeframe bar (on the closing chart candle of that HTF bar) instead of
+    // repeating the signal on every lower-timeframe candle inside the bucket.
+    const isBoolSeries = resampledVal.some((v) => typeof v === "boolean");
+    if (isBoolSeries) {
+      const result = new Array<boolean>(this.N).fill(false);
+      let resIndex = 0;
+      for (let i = 0; i < this.N; i++) {
+        const ct = this.candles[i].time;
+        while (resIndex + 1 < resampled.length && resampled[resIndex + 1].time <= ct) {
+          resIndex++;
+        }
+        const nextCt = i + 1 < this.N ? this.candles[i + 1].time : Infinity;
+        const isLastInBucket =
+          resIndex + 1 >= resampled.length || nextCt >= resampled[resIndex + 1].time;
+        if (isLastInBucket && resampled[resIndex].time <= ct && Boolean(resampledVal[resIndex])) {
+          result[i] = true;
+        }
+      }
+      return result;
     }
 
-    // Step interpolation for each candle
+    // Numeric / string series: step interpolation
     const result: (number | boolean | string)[] = new Array(this.N);
     let lastKnown: number | boolean | string = NaN;
 

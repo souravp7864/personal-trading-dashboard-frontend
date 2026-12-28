@@ -64,6 +64,8 @@ export function splitTradingPair(symbol: string): { base: string; quote: string 
   if (upper === "^CNXIT") return { base: "NIFTY IT", quote: "INDEX" };
   if (upper === "NIFTY_FIN_SERVICE.NS") return { base: "FINNIFTY", quote: "INDEX" };
   if (upper === "NIFTY_MIDCAP_100.NS") return { base: "MIDCPNIFTY", quote: "INDEX" };
+  if (upper === "CRUDEOIL1!") return { base: "CRUDEOIL1!", quote: "MCX" };
+  if (upper === "NATURALGAS1!") return { base: "NATURALGAS1!", quote: "MCX" };
   if (upper.endsWith("1!") || upper.endsWith("2!")) return { base: upper, quote: "FUT" };
   if (upper.endsWith(".NS")) return { base: upper.slice(0, -3), quote: "NSE" };
   if (upper.endsWith(".BO")) return { base: upper.slice(0, -3), quote: "BSE" };
