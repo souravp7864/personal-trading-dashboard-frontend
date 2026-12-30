@@ -13,6 +13,7 @@ import {
   type PineAlertCondition,
   type PineInputDef,
   type PineDiagnosticInfo,
+  type PineHtfKey,
 } from "./pineRuntime";
 
 export type {
@@ -26,6 +27,7 @@ export type {
   PineAlertCondition,
   PineInputDef,
   PineDiagnosticInfo,
+  PineHtfKey,
 };
 
 export interface PineCompilationResult {
@@ -57,7 +59,11 @@ export interface PineCompilationResult {
 export function executePineScript(
   code: string,
   candles: Candle[],
-  opts?: { timeframe?: string; inputOverrides?: Record<string, number | boolean | string> }
+  opts?: {
+    timeframe?: string;
+    inputOverrides?: Record<string, number | boolean | string>;
+    htfCandles?: Partial<Record<PineHtfKey, Candle[]>>;
+  }
 ): PineCompilationResult {
   const logs: string[] = [];
 
@@ -99,6 +105,7 @@ export function executePineScript(
       timeframe: opts?.timeframe ?? "60",
       version: scriptVersion,
       inputOverrides: opts?.inputOverrides,
+      htfCandles: opts?.htfCandles,
     });
     const output = runtime.execute(ast.body);
 

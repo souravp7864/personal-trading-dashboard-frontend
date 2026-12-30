@@ -195,7 +195,7 @@ export default function TelegramSettingsModal({ open, onClose }: TelegramSetting
       if (res.success) {
         setStatusMessage({
           type: "success",
-          text: `Test message sent successfully! Message ID: ${res.messageId}`,
+          text: res.message || `Test message sent successfully! Message ID: ${res.messageId}`,
         });
         loadHistory();
       } else {
@@ -494,40 +494,78 @@ export default function TelegramSettingsModal({ open, onClose }: TelegramSetting
                         padding: "8px",
                       }}
                     >
-                      <div style={{ fontSize: "11px", color: "#787b86", marginBottom: "6px" }}>
-                        Select detected chat to apply:
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          marginBottom: "6px",
+                        }}
+                      >
+                        <span style={{ fontSize: "11px", color: "#787b86" }}>
+                          Detected subscribers ({detectedChats.length}) — click to add/remove:
+                        </span>
+                        <button
+                          type="button"
+                          className="pine-btn pine-btn-primary"
+                          style={{ padding: "2px 8px", fontSize: "10.5px" }}
+                          onClick={() => {
+                            const existing = inputChatId
+                              .split(/[\s,;]+/)
+                              .map((s) => s.trim())
+                              .filter(Boolean);
+                            const merged = Array.from(
+                              new Set([...existing, ...detectedChats.map((d) => String(d.id))])
+                            );
+                            setInputChatId(merged.join(", "));
+                            setDetectedChats([]);
+                          }}
+                        >
+                          Add All ({detectedChats.length})
+                        </button>
                       </div>
                       <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-                        {detectedChats.map((c) => (
-                          <button
-                            key={String(c.id)}
-                            type="button"
-                            className="pine-dropdown-item"
-                            style={{
-                              padding: "4px 8px",
-                              borderRadius: "4px",
-                              display: "flex",
-                              justifyContent: "space-between",
-                              fontSize: "11px",
-                            }}
-                            onClick={() => {
-                              setInputChatId(String(c.id));
-                              setDetectedChats([]);
-                            }}
-                          >
-                            <span>
-                              {c.title || c.firstName || "Chat"} {c.username ? `(@${c.username})` : ""}
-                            </span>
-                            <span style={{ fontFamily: "monospace", color: "#2962ff" }}>{c.id}</span>
-                          </button>
-                        ))}
+                        {detectedChats.map((c) => {
+                          const cid = String(c.id);
+                          const currentList = inputChatId
+                            .split(/[\s,;]+/)
+                            .map((s) => s.trim())
+                            .filter(Boolean);
+                          const isAdded = currentList.includes(cid);
+                          return (
+                            <button
+                              key={cid}
+                              type="button"
+                              className="pine-dropdown-item"
+                              style={{
+                                padding: "4px 8px",
+                                borderRadius: "4px",
+                                display: "flex",
+                                justifyContent: "space-between",
+                                fontSize: "11px",
+                                border: isAdded ? "1px solid #2962ff" : "1px solid transparent",
+                              }}
+                              onClick={() => {
+                                const next = isAdded
+                                  ? currentList.filter((id) => id !== cid)
+                                  : [...currentList, cid];
+                                setInputChatId(next.join(", "));
+                              }}
+                            >
+                              <span>
+                                {isAdded ? "✓ " : "+ "}
+                                {c.title || c.firstName || "Chat"} {c.username ? `(@${c.username})` : ""}
+                              </span>
+                              <span style={{ fontFamily: "monospace", color: "#2962ff" }}>{c.id}</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
 
                   <div style={{ fontSize: "11px", color: "#787b86", marginTop: "4px" }}>
-                    Format: User ID (<code>123456789</code>), Channel username (<code>@mychannel</code>), or Group ID (
-                    <code>-100...</code>).
+                    Supports multiple subscribers separated by commas: <code>123456789, 987654321, @mychannel, -100...</code>
                   </div>
                 </div>
               </div>

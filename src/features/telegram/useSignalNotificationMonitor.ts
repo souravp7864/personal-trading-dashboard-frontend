@@ -31,7 +31,9 @@ function isIndianSymbol(symbol: string): boolean {
     clean.endsWith(".BO") ||
     clean.startsWith("^NSE") ||
     clean.startsWith("^BSE") ||
-    clean.startsWith("^CNX")
+    clean.startsWith("^CNX") ||
+    clean.endsWith("1!") ||
+    clean.endsWith("2!")
   );
 }
 
@@ -264,7 +266,10 @@ export function useSignalNotificationMonitor({
         .filter((ind) => ind.visible && Boolean(ind.pineScript));
       if (targetWatchlist.length === 0 || pineIndicators.length === 0) return;
 
-      const markets = Array.from(new Set(targetWatchlist));
+      const markets = Array.from(new Set(targetWatchlist)).filter((sym) =>
+        marketType === "indian" ? isIndianSymbol(sym) : !isIndianSymbol(sym)
+      );
+      if (markets.length === 0) return;
       await Promise.allSettled(
         markets.map(async (marketSymbol) => {
           try {

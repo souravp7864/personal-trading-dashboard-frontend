@@ -110,10 +110,13 @@ export interface PineDiagnosticInfo {
   conditions: PineDiagnosticCondition[];
 }
 
+export type PineHtfKey = "D" | "W" | "M";
+
 export interface PineRuntimeOptions {
   timeframe?: string;
   version?: number;
   inputOverrides?: Record<string, number | boolean | string>;
+  htfCandles?: Partial<Record<PineHtfKey, Candle[]>>;
 }
 
 export interface PineExecutionOutput {
@@ -1456,8 +1459,21 @@ export class PineRuntime {
     // Expression to evaluate (e.g. close, ta.ema(close, 50))
     const exprNode = rawArgs.length >= 3 ? rawArgs[2].value : rawArgs[0].value;
 
-    // Resample candles into higher timeframe bars
-    const resampled = this.resampleCandles(tf);
+    // Prefer real fetched D/W/M candles when supplied so PDH/PDL, PWH/PWL, PMH/PML
+    // stay 100% identical across all intraday timeframes (1m, 5m, 15m, 1h, 4h, etc.).
+    const htfKey: PineHtfKey | null =
+      tf === "d" || tf === "1d"
+        ? "D"
+        : tf === "w" || tf === "1w"
+          ? "W"
+          : tf === "m" || tf === "mo" || tf === "1mo"
+            ? "M"
+            : null;
+    const providedHtf = htfKey ? this.options?.htfCandles?.[htfKey] : undefined;
+    const resampled =
+      providedHtf && providedHtf.length >= 2
+        ? providedHtf
+        : this.resampleCandles(tf);
     if (resampled.length < 2 && (tf === "w" || tf === "1w" || tf === "m" || tf === "mo" || tf === "1mo")) {
       this.logs.push(
         `Notice: Not enough loaded candle history for previous "${tf.toUpperCase()}" high/low — scroll left to load older candles.`

@@ -43,7 +43,11 @@ import type {
   LiquidityHeatmapSettings,
 } from "../services/liquidityHeatmapApi";
 import type { ChartSettings } from "../types/settings";
-import { executePineScript, type PineCompilationResult } from "../features/pine/pineEngine";
+import {
+  executePineScript,
+  type PineCompilationResult,
+  type PineHtfKey,
+} from "../features/pine/pineEngine";
 import { getTimeframeSeconds } from "../features/pine/pineRuntime";
 import {
   createChartTimeFormatter,
@@ -184,6 +188,11 @@ export default function MainChart({
   const loadingMoreRef = useRef(false);
 
   const [chartInstance, setChartInstance] = useState<IChartApi | null>(null);
+  const htfCandlesCacheRef = useRef<Map<string, Partial<Record<PineHtfKey, Candle[]>>>>(new Map());
+  const [htfVersion, setHtfVersion] = useState(0);
+  const [livePineLabels, setLivePineLabels] = useState<
+    { id: string; price: number; text: string; color: string }[]
+  >([]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [mainSeriesInstance, setMainSeriesInstance] = useState<ISeriesApi<any> | null>(null);
   const [candlesList, setCandlesList] = useState<Candle[]>([]);
@@ -327,11 +336,44 @@ export default function MainChart({
     );
   }, [activeIndicators]);
 
+  const hasRequestSecurity = useMemo(
+    () =>
+      activeIndicators.some(
+        (ind) => ind.visible && Boolean(ind.pineScript?.includes("request.security"))
+      ),
+    [activeIndicators]
+  );
+
+  useEffect(() => {
+    if (!hasRequestSecurity || !symbol) return;
+    if (htfCandlesCacheRef.current.has(symbol)) return;
+    let cancelled = false;
+    Promise.allSettled([
+      fetchKlines(symbol, "1d", 40),
+      fetchKlines(symbol, "1w", 24),
+      fetchKlines(symbol, "1M", 12),
+    ]).then(([dRes, wRes, mRes]) => {
+      if (cancelled) return;
+      const entry: Partial<Record<PineHtfKey, Candle[]>> = {};
+      if (dRes.status === "fulfilled" && dRes.value.length >= 2) entry.D = dRes.value;
+      if (wRes.status === "fulfilled" && wRes.value.length >= 2) entry.W = wRes.value;
+      if (mRes.status === "fulfilled" && mRes.value.length >= 2) entry.M = mRes.value;
+      if (entry.D || entry.W || entry.M) {
+        htfCandlesCacheRef.current.set(symbol, entry);
+        setHtfVersion((v) => v + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasRequestSecurity, symbol]);
+
   const allCustomLabels = useMemo(() => {
+    if (livePineLabels.length > 0) return livePineLabels;
     return activeIndicators.flatMap((ind) =>
       ind.visible && ind.customLabels ? ind.customLabels : []
     );
-  }, [activeIndicators]);
+  }, [activeIndicators, livePineLabels]);
 
   const allSignalMarkers = useMemo(() => {
     return activeIndicators.flatMap((ind) =>
@@ -1149,9 +1191,11 @@ export default function MainChart({
         createdSeries.push(upS, midS, lowS);
       } else if (ind.pineScript) {
         try {
+          const htfCandles = htfCandlesCacheRef.current.get(symbol);
           const res = executePineScript(ind.pineScript, candles, {
             timeframe: interval,
             inputOverrides: ind.inputOverrides,
+            htfCandles,
           });
           pineResults.set(ind.instanceId, res);
 
@@ -1273,11 +1317,13 @@ export default function MainChart({
 
         if (ind.pineScript) {
           try {
+            const htfCandles = htfCandlesCacheRef.current.get(symbol);
             const res =
               pineResults.get(ind.instanceId) ??
               executePineScript(ind.pineScript, candles, {
                 timeframe: interval,
                 inputOverrides: ind.inputOverrides,
+                htfCandles,
               });
             if (res.success && res.markers) {
               res.markers.forEach((m) => {
@@ -1328,7 +1374,12 @@ export default function MainChart({
         /* ignore */
       }
     }
-  }, [overlayIndicators, candlesList, symbol, interval, chartInstance, mainSeriesInstance]);
+
+    const collectedLabels = Array.from(pineResults.values()).flatMap((r) =>
+      r.success && r.labels ? r.labels : []
+    );
+    setLivePineLabels(collectedLabels);
+  }, [overlayIndicators, candlesList, symbol, interval, chartInstance, mainSeriesInstance, htfVersion]);
 
   // ── 4. Render Oscillator Sub-Chart (RSI, MACD, Stoch RSI, ATR) ───────
   useEffect(() => {

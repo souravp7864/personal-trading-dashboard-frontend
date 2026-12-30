@@ -5,7 +5,7 @@ import type {
   PineCustomMarker,
 } from "../../types/chart";
 import type { Candle } from "../../types/market";
-import { executePineScript } from "../pine/pineEngine";
+import { executePineScript, type PineHtfKey } from "../pine/pineEngine";
 import { BUILTIN_INDICATORS } from "./indicatorRegistry";
 
 /**
@@ -118,7 +118,8 @@ export function stripComputedIndicatorData(
 export function recalculateIndicatorForCandles(
   rawIndicator: ActiveIndicator,
   candles: Candle[],
-  interval: string
+  interval: string,
+  htfCandles?: Partial<Record<PineHtfKey, Candle[]>>
 ): ActiveIndicator {
   const indicator = hydrateIndicatorScript(rawIndicator);
   if (!candles || candles.length === 0) return indicator;
@@ -129,6 +130,7 @@ export function recalculateIndicatorForCandles(
       const res = executePineScript(indicator.pineScript, candles, {
         timeframe: interval,
         inputOverrides: indicator.inputOverrides,
+        htfCandles,
       });
 
       if (res.success) {
@@ -223,12 +225,15 @@ export function recalculateIndicatorForCandles(
 export function recalculateAllIndicators(
   indicators: ActiveIndicator[],
   candles: Candle[],
-  interval: string
+  interval: string,
+  htfCandles?: Partial<Record<PineHtfKey, Candle[]>>
 ): ActiveIndicator[] {
   if (!candles || candles.length === 0) return indicators;
 
   return indicators.map((rawInd) => {
     const ind = hydrateIndicatorScript(rawInd);
-    return ind.pineScript ? recalculateIndicatorForCandles(ind, candles, interval) : ind;
+    return ind.pineScript
+      ? recalculateIndicatorForCandles(ind, candles, interval, htfCandles)
+      : ind;
   });
 }

@@ -512,7 +512,19 @@ function AuthenticatedDashboard({
           if (ws.marketMode) setMarketMode(ws.marketMode);
           if (Array.isArray(ws.watchlist)) setWatchlist(ws.watchlist);
           if (Array.isArray(ws.indianWatchlist)) {
-            setIndianWatchlist(ws.indianWatchlist);
+            const cleanIndian = ws.indianWatchlist.filter((s) => {
+              const u = s.toUpperCase();
+              return (
+                u.endsWith(".NS") ||
+                u.endsWith(".BO") ||
+                u.startsWith("^NSE") ||
+                u.startsWith("^BSE") ||
+                u.startsWith("^CNX") ||
+                u.endsWith("1!") ||
+                u.endsWith("2!")
+              );
+            });
+            setIndianWatchlist(cleanIndian.length > 0 ? cleanIndian : DEFAULT_INDIAN_WATCHLIST);
           }
           if (ws.layoutId) setCryptoLayoutId(ws.layoutId);
           if (ws.indianLayoutId) setIndianLayoutId(ws.indianLayoutId);
